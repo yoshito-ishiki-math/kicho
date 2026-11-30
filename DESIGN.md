@@ -547,7 +547,10 @@ approval to `lib/kicho/proofread.py`, using Python's standard library. IDs are
 independent of paragraph IDs: they identify a correction that disappears from
 the active source after approval.
 
-The two commands share ID allocation in `lib/kicho/review_ids.py`. Each batch
+The two commands share manuscript discovery, working-source traversal and ID
+allocation in `lib/kicho/review_ids.py`. The traversal excludes the effective
+build directory and exports. Old section ledgers contribute their reserved
+numbers to the manuscript-wide sequence. Each batch
 appends its highest number to `.kicho-review-ids` under an exclusive file lock.
 The allocator flushes the reservation before returning any IDs. Approval
 manifests also reserve numbers from corrections entered directly in TeX. The
@@ -570,6 +573,10 @@ Submission staging refuses remaining corrections before disabling the unused
 package. Existing release preparation and PDF rebuilding handle approved
 sources. Ordinary build and archive paths retain pending annotations, so a
 successful build cannot silently approve a change.
+
+`proofread show` and `approve` resolve copied numbers against the same pending
+corrections and history. The read-only command prints the parser's original
+argument text and source location.
 
 ### Paragraph review marks
 
@@ -727,6 +734,10 @@ workflow; it does not upload or submit on the user's behalf. Metadata extraction
 is intentionally limited to common literal TeX forms. A project-root
 `arxiv-metadata.txt` remains human-editable and authoritative so Kicho does not
 grow into a general TeX parser or silently reinterpret author metadata.
+
+`--strip-notes` removes literal note spans in staging, including inside
+consecutive TeX comments. `--verify` compiles a fresh extraction of the final
+ZIP with latexmk before the metadata draft and destination are published.
 
 ---
 

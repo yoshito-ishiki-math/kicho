@@ -21,9 +21,9 @@ class ParagraphIDs(unittest.TestCase):
         self.root = Path(self.temp.name) / "Paper With Spaces"
         self.root.mkdir()
 
-    def cli(self, *args, env=None):
+    def cli(self, *args, env=None, cwd=None):
         return subprocess.run([os.environ.get("KICHO_TEST_BASH", "/bin/bash"),
-                               str(ROOT / "bin/kicho"), *args], cwd=self.root,
+                               str(ROOT / "bin/kicho"), *args], cwd=cwd or self.root,
                               env=env, capture_output=True, text=True)
 
     def project(self):
@@ -106,6 +106,52 @@ First paragraph.
         for result in issued:
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_root_and_section_share_sequences_including_old_unpasted_ids(self):
+        section = self.root / "sections/chapter"
+        section.mkdir(parents=True)
+        (self.root / ".latexmkrc").touch()
+        (section / "main.tex").write_text("Chapter source.\n")
+        (self.root / "main.tex").write_text("\\paraid{p0001}\n")
+        ledger = section.parent / ".kicho-review-ids"
+        ledger.write_text("p0041\nr0081\n")
+        source = section / "part.tex"
+        source.write_text("\\paraid{p0010}\n")
+        for command, arguments, expected in (
+                ("paraids", [], [r"\paraid{p0042}", r"\paraid{p0043}"]),
+                ("proofread", ["--kind", "add", "--new", "文"], [r"\kichoadd{r0082}{文}", r"\kichoadd{r0083}{文}"])):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda cwd: self.cli(command, "new", *arguments, cwd=cwd),
+                                        (self.root, section)))
+            for result in results:
+                self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertCountEqual([r.stdout.strip() for r in results], expected)
+        self.assertEqual(self.cli("paraids", "new", "--root", str(source)).stdout.strip(), r"\paraid{p0044}")
+        self.assertIn("main.tex", self.cli("paraids", "find", "0001", cwd=section).stdout)
+        self.assertEqual(self.cli("paraids", "find", "0001", "--root", str(section)).returncode, 1)
+        self.assertEqual(ledger.read_text(), "p0041\nr0081\n")
+        self.assertFalse((section / ".kicho-review-ids").exists())
+
+    def test_configured_output_is_excluded_from_check_find_and_new(self):
+        (self.root / "main.tex").write_text("\\paraid{p0001}\n")
+        (self.root / "kicho.conf").write_text("build_dir = ./cache//pdf/\n")
+        output = self.root / "cache/pdf"
+        output.mkdir(parents=True)
+        (output / "generated.tex").write_text("\\paraid{p0001}\n\\paraid{p9911}\n")
+        (output / ".kicho-review-ids").write_text("p9999\n")
+        for i, (config, env_dir, flags) in enumerate((
+                ("cache/pdf", "", []), ("other", "cache/pdf", []),
+                ("other", "env-out", ["--build-dir", "./cache//pdf/"]))):
+            (self.root / "kicho.conf").write_text("build_dir = " + config + "\n")
+            env = dict(os.environ)
+            env.pop("KICHO_BUILD_DIR", None)
+            if env_dir:
+                env["KICHO_BUILD_DIR"] = env_dir
+            result = self.cli(*flags, "paraids", "check", env=env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(self.cli(*flags, "paraids", "find", "9911", env=env).returncode, 1)
+            self.assertEqual(self.cli(*flags, "paraids", "new", cwd=self.root / "cache", env=env).stdout.strip(),
+                             "\\paraid{p%04d}" % (2 + i))
+
     def test_reservations_refuse_a_symlink(self):
         target = self.root / "untouched"
         target.write_text("p0010\n")
@@ -177,6 +223,40 @@ First paragraph.
         self.assertIn("\\begin{verbatim}\n\\paranote{1}{Literal text.}\n\\end{verbatim}", result)
         self.assertEqual(paraids.release_source("\\paraid{p-111111111111}   \nBody.\n"),
                          "% \\paraid{p-111111111111}   \nBody.\n")
+
+    def test_public_zip_removes_only_notes_and_preserves_other_comments_and_literals(self):
+        self.project()
+        extra = r"""% Copyright 2026. Mention \paranote in the guide.
+% \paranote[4pt]{2}{PRIVATE old {nested} text
+% and its second line.} % keep this license
+Adjacent\paranote{3}{PRIVATE inline}text; \verb|\paranote{1}{literal example}|
+\begin% opening delimiter
+{verbatim}
+% \paranote{4}{literal block}
+\end{verbatim}
+"""
+        body = self.root / "body.tex"
+        body.write_text(extra)
+        (self.root / "custom.sty").write_text("% \\paranote{1}{PRIVATE style}\n")
+        (self.root / "build/main.bbl").write_text("% \\paranote{1}{PRIVATE bbl}\n")
+        result = self.cli("submit", "--strip-notes", "--arxiv")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.root / "submission/arxiv-source.zip") as archive:
+            for name in ("main.tex", "body.tex", "custom.sty", "main.bbl"):
+                text = archive.read(name).decode()
+                self.assertNotIn("PRIVATE", text)
+                self.assertNotIn("its second line.", text)
+                self.assertNotIn("A note with", text)
+                self.assertNotIn("Another line.", text)
+            text = archive.read("body.tex").decode()
+            for kept in ("Copyright 2026", "% keep this license", "Adjacent{}text",
+                         r"\verb|\paranote{1}{literal example}|", r"% \paranote{4}{literal block}"):
+                self.assertIn(kept, text)
+        self.assertEqual(body.read_text(), extra)
+        body.write_text("% \\paranote{1}{PRIVATE unclosed\nActual body.\n")
+        result = self.cli("submit", "--arxiv", "--strip-notes", "--output", "broken")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "broken").exists())
 
     def test_bad_cleanup_never_partially_rewrites_files(self):
         (self.root / "main.tex").write_text("\\usepackage{paragraphids}\n")

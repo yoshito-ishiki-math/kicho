@@ -82,6 +82,11 @@ configurable project paths, and more complete archives and submissions.
 
 ---
 
+## v0.3.0 — Manuscript Review and arXiv ZIP Verification
+
+This release adds manuscript-wide ID allocation, consistent build exclusions,
+correction previews, optional note removal and arXiv ZIP verification.
+
 ## Next Priorities
 
 ### Diagnostics

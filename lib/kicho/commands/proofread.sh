@@ -13,12 +13,15 @@ Usage:
     kicho proofread new --kind delete --old TEXT [--root DIRECTORY]
     kicho proofread new --kind replace --old TEXT --new TEXT [--root DIRECTORY]
     kicho proofread list [--root DIRECTORY]
+    kicho proofread show ID [--root DIRECTORY]
     kicho proofread check [--root DIRECTORY]
     kicho proofread approve ID [ID ...] --author NAME [--root DIRECTORY]
     kicho proofread approve --all --author NAME [--root DIRECTORY]
 
 Requires Python 3.9+. Add \usepackage{kichoproof} after installation.
-new prints a snippet with an ID such as r0001. approve accepts r0001 or the
+The default root is the enclosing manuscript. new prints a snippet with an ID
+such as r0001. show prints the location and the old and new text of a pending
+correction. Both show and approve accept r0001 or the
 digits 0001 copied from the PDF. Keep .kicho-review-ids with the manuscript.
 An older local style still gets legacy IDs. Use install --upgrade to update
 the unmodified bundled v0.1 style. For legacy r- IDs,
@@ -34,18 +37,9 @@ kicho_command_proofread_accepts_arguments() {
 
 kicho_command_proofread() {
     case "${1:-}" in
-        install|new|list|check|approve)
-            kicho_require_python || return 1
-            local build_options=()
-            if [[ -n "$KICHO_OPTION_BUILD_SET" ]]; then
-                build_options=(--build-dir "$KICHO_OPTION_BUILD")
-            elif [[ -n "$KICHO_ENV_BUILD_SET" ]]; then
-                build_options=(--build-dir "$KICHO_ENV_BUILD")
-            fi
-            python3 "$KICHO_LIB_DIR/proofread.py" "$@" "${build_options[@]}"
-            ;;
+        install|new|list|show|check|approve) kicho_review_run proofread "$@" ;;
         *)
-            kicho_error 'proofread requires install, new, list, check, or approve.'
+            kicho_error 'proofread requires install, new, list, show, check, or approve.'
             printf "Run 'kicho help proofread' for usage.\n" >&2
             return 1
             ;;

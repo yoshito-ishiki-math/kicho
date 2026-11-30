@@ -9,7 +9,7 @@ kicho_command_submit_usage() {
     cat <<'USAGE'
 Usage:
     kicho submit [--build] [--output DIRECTORY]
-    kicho submit --arxiv [--build] [--output DIRECTORY]
+    kicho submit --arxiv [--build] [--strip-notes] [--verify[=ENGINE]] [--output DIRECTORY]
 
 Create a local submission package without uploading it.
 Paragraph IDs, editorial notes, and showkeys are disabled in the release copy.
@@ -19,6 +19,9 @@ A marked standard submission rebuilds its PDF using latexmk. Requires Python 3.9
 Options:
     --build             Refresh the project PDF, BBL, and recorded dependencies.
     --arxiv             Create an arXiv source ZIP and metadata worksheet.
+    --strip-notes       Remove active and commented \paranote text from the ZIP.
+    --verify[=ENGINE]   Compile the finished ZIP locally before saving it.
+                        Engines: lualatex (default), pdflatex, xelatex.
     -o, --output DIR    Write the package to DIR instead of submission/.
 USAGE
 }
@@ -29,6 +32,7 @@ Examples:
     kicho submit
     kicho submit --arxiv
     kicho submit --arxiv --output submissions/revision-2
+    kicho submit --arxiv --strip-notes --verify
 EXAMPLES
 }
 
@@ -235,7 +239,7 @@ kicho_submit_standard() (
     fi
 
     local editorial_state
-    if ! editorial_state="$(kicho_paraids_run prepare-release --root "$temporary_directory")"; then
+    if ! editorial_state="$(kicho_review_run paraids prepare-release --root "$temporary_directory")"; then
         return 1
     fi
 
@@ -280,16 +284,12 @@ kicho_command_submit() {
     local destination="submission"
     local output_seen="false"
     local build="false"
+    local strip_notes=false verify_engine=''
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --build)
-                kicho_require_python || return 1
-    if [[ "$arxiv" == true ]] && ! command -v zip >/dev/null 2>&1; then
-        kicho_error "'zip' is not installed or not available in PATH."
-        return 1
-    fi
-    if [[ "$build" == true ]]; then
+                if [[ "$build" == true ]]; then
                     kicho_error "submit option '--build' was specified more than once."
                     return 1
                 fi
@@ -302,6 +302,27 @@ kicho_command_submit() {
                     return 1
                 fi
                 arxiv="true"
+                shift
+                ;;
+            --strip-notes)
+                if [[ "$strip_notes" == true ]]; then
+                    kicho_error "submit option '--strip-notes' was specified more than once."
+                    return 1
+                fi
+                strip_notes=true
+                shift
+                ;;
+            --verify|--verify=*)
+                if [[ -n "$verify_engine" ]]; then
+                    kicho_error "submit option '--verify' was specified more than once."
+                    return 1
+                fi
+                verify_engine=lualatex
+                [[ "$1" != --verify=* ]] || verify_engine="${1#*=}"
+                case "$verify_engine" in
+                    lualatex|pdflatex|xelatex) ;;
+                    *) kicho_error 'choose --verify=lualatex, pdflatex, or xelatex.'; return 1 ;;
+                esac
                 shift
                 ;;
             -o|--output)
@@ -341,6 +362,18 @@ kicho_command_submit() {
     if ! destination="$(kicho_submit_normalize_destination "$destination")"; then
         return 1
     fi
+    if [[ "$arxiv" != true && ( "$strip_notes" == true || -n "$verify_engine" ) ]]; then
+        kicho_error '--strip-notes and --verify require --arxiv.'
+        return 1
+    fi
+    kicho_require_python || return 1
+    if [[ "$arxiv" == true ]] && ! command -v zip >/dev/null 2>&1; then
+        kicho_error "'zip' is not installed or not available in PATH."
+        return 1
+    fi
+    if [[ -n "$verify_engine" ]]; then
+        kicho_require_latexmk
+    fi
 
     if [[ "$build" == true ]]; then
         kicho_submit_check_destination "$destination" || return 1
@@ -349,7 +382,7 @@ kicho_command_submit() {
     fi
 
     if [[ "$arxiv" == "true" ]]; then
-        kicho_submit_arxiv "$destination"
+        kicho_submit_arxiv "$destination" "$strip_notes" "$verify_engine"
     else
         kicho_submit_standard "$destination"
     fi

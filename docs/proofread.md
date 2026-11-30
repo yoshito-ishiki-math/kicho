@@ -6,8 +6,8 @@
 
 ## 1. 原稿に導入する
 
-原稿のルートディレクトリで実行します。別の場所からは各コマンドに
-`--root MyPaper` を指定できます。
+原稿のルートディレクトリや章のフォルダで実行できます。どちらからでも同じ原稿を使います。
+対象の原稿を直接選ぶには各コマンドに `--root MyPaper` を指定します。
 
 ```sh
 kicho proofread install
@@ -49,10 +49,13 @@ kicho proofread new --kind replace --old '元の文章' --new '修正後の文�
 
 ```sh
 kicho proofread list
+kicho proofread show 0003
 kicho proofread check
 ```
 
-`list` はファイル名・行番号・ID・修正の種類を表示します。著者承認を得た箇所の
+`list` はファイル名・行番号・ID・修正の種類を表示します。PDFからコピーした数字を
+`show` に渡すと、該当箇所と変更前（Old）・変更後（New）のTeXを読めます。
+追加ではOld、削除ではNewが空欄です。著者承認を得た箇所の
 IDを指定します。複数IDも指定できます。
 
 ```sh
@@ -105,7 +108,8 @@ Kichoのmanifestで識別される提出物を除きます。その他の旧稿�
 Install with `kicho proofread install`, load `kichoproof` in the preamble,
 and paste a snippet printed by `kicho proofread new --kind replace --old 'Old'
 --new 'New'`. Build to review its red correction and ID. Use `list` and `check`
-to locate and validate corrections. After author approval, run
+to locate and validate corrections. Paste the digits into `kicho proofread show ID`
+to inspect the old and new text. After author approval, run
 `kicho proofread approve ID --author 'Author Name'` and rebuild.
 Approval keeps accepted text and saves original source plus audit metadata;
 it does not authenticate the name. Pending corrections block both submission

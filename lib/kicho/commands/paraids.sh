@@ -13,7 +13,8 @@ Usage:
     kicho paraids find ID [--root PATH] [--include-comments]
     kicho paraids check [--root PATH] [--include-comments]
 
-The root defaults to the current directory. Requires Python 3.9 or later.
+From a section directory, these commands use the enclosing manuscript.
+An explicit --root DIRECTORY selects that scope. Requires Python 3.9+.
 Use p0001 or paste just 0001 from the PDF. For legacy p- IDs, find also accepts
 the entire 12-digit suffix. An older local style still gets legacy IDs.
 install --upgrade updates the unmodified bundled v0.4 style.
@@ -27,14 +28,9 @@ kicho_command_paraids_accepts_arguments() {
     return 0
 }
 
-kicho_paraids_run() {
-    kicho_require_python || return 1
-    python3 "$KICHO_LIB_DIR/paraids.py" "$@"
-}
-
 kicho_command_paraids() {
     case "${1:-}" in
-        install|new|find|check) kicho_paraids_run "$@" ;;
+        install|new|find|check) kicho_review_run paraids "$@" ;;
         *)
             kicho_error 'paraids requires install, new, find, or check.'
             printf "Run 'kicho help paraids' for usage.\n" >&2

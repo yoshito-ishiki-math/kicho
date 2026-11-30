@@ -110,6 +110,10 @@ The command keeps `.bib` files out of the upload ZIP and includes `main.bbl`.
 It also creates a project-root `arxiv-metadata.txt` draft for review and reuse.
 Kicho does not upload the package.
 
+To omit active and commented `\paranote` text and compile the finished ZIP
+locally before saving it, run `kicho submit --arxiv --strip-notes --verify`.
+The two options can also be used independently.
+
 Choose a different project-local output directory when keeping an earlier
 package or preparing a revision:
 
@@ -267,10 +271,12 @@ and generate a correction to paste into the source:
 kicho proofread install --root MyPaper
 kicho proofread new --root MyPaper --kind replace --old 'Old text' --new 'New text'
 kicho proofread list --root MyPaper
+kicho proofread show 0001 --root MyPaper
 kicho proofread check --root MyPaper
 ```
 
-Corrections show red text and their IDs in the PDF. To record author approval,
+Paste the digits from the PDF into `show` to read the old and new text.
+Commands run from a section directory use the enclosing manuscript. To record author approval,
 use the ID printed by `new` or `list`:
 
 ```bash

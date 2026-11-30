@@ -3,8 +3,8 @@
 Kicho uses semantic versioning. Prerelease identifiers are used while a new
 minor release is receiving CI and real-project validation.
 
-The current stable version is `0.2.0`. It follows `0.2.0-alpha.3` and
-includes paragraph IDs, author-approved corrections, and portable exports.
+The current stable version is `0.3.0`. It adds manuscript-wide review IDs,
+correction previews and verification of public arXiv source packages.
 
 ## Release Checklist
 

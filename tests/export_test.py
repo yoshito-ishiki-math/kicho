@@ -49,6 +49,42 @@ printf FRESH-BBL > build/main.bbl
 printf 'PWD %s\\nINPUT main.tex\\n' "$PWD" > build/main.fls
 """ + f"exit {status}\n")
 
+    def test_verify_uses_finished_zip_and_only_publishes_after_success(self):
+        self.write("private.txt", "Working directory only.\n")
+        self.write("figures/packed.txt", "Included by the packager.\n")
+        self.fake("zip", 'exec /usr/bin/zip "$@" -x figures/packed.txt\n')
+        env = self.fake("latexmk", r'''if [[ "$1" == -v ]]; then exit 0; fi
+set -eu
+[[ -f main.tex && ! -f .latexmkrc && ! -f private.txt ]]
+[[ " $* " == *" -bibtex- "* && " $* " == *" -xelatex "* ]]
+if [[ ! -f figures/packed.txt ]]; then echo 'missing packed figure' >&2; exit 1; fi
+printf PDF > main.pdf
+printf 'INPUT ./main.tex\n' > main.fls
+''')
+        result = self.cli("submit", "--arxiv", "--verify=xelatex", env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing packed figure", result.stderr)
+        self.assertFalse((self.root / "submission").exists())
+        self.assertFalse((self.root / "arxiv-metadata.txt").exists())
+        self.fake("zip", 'exec /usr/bin/zip "$@"\n')
+        result = self.cli("submit", "--arxiv", "--verify=xelatex", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Verified arxiv-source.zip with xelatex", result.stdout)
+        with zipfile.ZipFile(self.root / "submission/arxiv-source.zip") as archive:
+            self.assertIn("figures/packed.txt", archive.namelist())
+            self.assertNotIn("main.pdf", archive.namelist())
+        env = self.fake("latexmk", "exit 0\n")
+        result = self.cli("submit", "--arxiv", "--verify", "--output", "no-pdf", env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not produce main.pdf", result.stderr)
+        self.assertFalse((self.root / "no-pdf").exists())
+        env = self.fake("latexmk", 'printf PDF > main.pdf\nprintf "INPUT %s\\n" "$ORIGINAL" > main.fls\n')
+        env["ORIGINAL"] = str(self.root / "private.txt")
+        result = self.cli("submit", "--arxiv", "--verify", "--output", "nonportable", env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(self.root / "private.txt"), result.stderr)
+        self.assertFalse((self.root / "nonportable").exists())
+
     def test_literal_ranges_keep_adjacent_dependencies_and_source_locations(self):
         self.write('parts/before.tex', 'BEFORE\n')
         self.write('parts/after.tex', 'AFTER\n')

@@ -116,11 +116,28 @@ Before \kichoreplace{r-111111111111}{old wording}{new wording} after.
         self.assertEqual(result.stdout.strip(), r"\kichoadd{r0043}{next}")
         self.assertEqual(self.succeeds("paraids", "new").stdout.strip(), r"\paraid{p0001}")
 
+    def test_show_uses_copied_ids_and_prints_exact_pending_arguments_without_writing(self):
+        self.write("main.tex", "Root.\n")
+        self.write("sections/body.tex", r"""Text.
+\kichoreplace{r0042}{旧 {表現}}{新
+表現 $x^2$}
+\kichoadd{r-123456789abc}{追加}
+\kichodelete{r0043}{削除}
+""")
+        before = self.snapshot()
+        for identifier, expected in (("0042", "sections/body.tex:2: r0042 replace pending\nOld:\n旧 {表現}\nNew:\n新\n表現 $x^2$\n"),
+                                     ("123456789abc", "Old:\n\nNew:\n追加\n"),
+                                     ("r0043", "Old:\n削除\nNew:\n\n")):
+            self.assertIn(expected, self.succeeds("proofread", "show", identifier).stdout)
+        self.assertNotEqual(self.cli("proofread", "show", "9999").returncode, 0)
+        self.assertEqual(before, self.snapshot())
+
     def test_digits_copied_from_a_legacy_id_cannot_approve_another_correction(self):
         self.write("main.tex", "\\kichoadd{r0042}{short}\n\\kichoadd{r-ab0042cdfabc}{legacy}\n")
         for stage in ("pending", "archived"):
             with self.subTest(stage=stage):
                 before = self.snapshot()
+                self.assertIn("ambiguous", self.cli("proofread", "show", "0042").stderr)
                 result = self.cli("proofread", "approve", "0042", "--author", "Author")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("ambiguous", result.stderr)

@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import stat
@@ -15,8 +14,9 @@ import sys
 import uuid
 
 sys.dont_write_bytecode = True
-from paraids import TOKEN, SKIP, group, is_kicho_export, visible_source
-from review_ids import ID_SUFFIX, SHORT_NUMBER, atomic_write, install_style, issue_ids, pasted_id, safe_root
+from paraids import TOKEN, group, visible_source
+from review_ids import (ID_SUFFIX, SHORT_NUMBER, atomic_write, install_style, issue_ids,
+                        manuscript_root, manuscript_tree, pasted_id, safe_root)
 
 ID = re.compile("r" + ID_SUFFIX)
 RESERVED_ID = re.compile(r"\br" + ID_SUFFIX + r"\b", re.ASCII)
@@ -65,27 +65,8 @@ def corrections(text: str) -> list[Correction]:
 def sources(root: Path, *, staged: bool = False, build_dir: str | None = None):
     # Staging already contains only selected dependencies: even a source under
     # build/ or a manifest-identified directory must be validated there.
-    skip = set() if staged else set(SKIP)
-    # A configured output directory is generated, even if it is not named build.
-    config = root / "kicho.conf"
-    if build_dir is None and config.is_file() and not config.is_symlink() and not staged:
-        for line in config.read_text(encoding="utf-8").splitlines():
-            key, sep, value = line.partition("=")
-            if sep and key.strip() == "build_dir":
-                build_dir = value.strip()
-    if build_dir is not None and not staged:
-        selected = Path(build_dir)
-        if not build_dir.strip() or selected.is_absolute() or ".." in selected.parts or selected == Path("."):
-            raise ValueError("build directory must be a nonempty relative path without '..'")
-        skip.add(selected.as_posix())
-    for directory, names, files in os.walk(root, followlinks=False):
-        base = Path(directory)
-        names[:] = sorted(name for name in names
-                          if name not in skip
-                          and (base / name).relative_to(root).as_posix() not in skip
-                          and not (base / name).is_symlink()
-                          and (staged or not is_kicho_export(base / name)))
-        for name in sorted(files):
+    for base, files in manuscript_tree(root, build_dir, staged=staged):
+        for name in files:
             path = base / name
             if path.suffix not in SUFFIXES or name == "kichoproof.sty":
                 continue
@@ -164,11 +145,41 @@ def new(root: Path, kind: str, old: str | None, new_text: str | None,
         text = path.read_text(encoding="utf-8")
         reserved.update(RESERVED_ID.findall(visible_source(text, include_comments=True)))
     reserved.update(historical_ids(root))
-    print(snippet(next(issue_ids(root, "r", reserved))))
+    print(snippet(next(issue_ids(root, "r", reserved, build_dir=build_dir))))
 
 
 def sha256(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
+
+
+def select_pending(root: Path, scanned, identifiers: list[str] | None) -> set[str]:
+    available = {entry.id for _, _, _, entries in scanned for entry in entries}
+    if identifiers is None:
+        return available
+    known = available.copy()
+    if any(re.fullmatch(SHORT_NUMBER, value) for value in identifiers):
+        known.update(historical_ids(root))
+        for _, _, text, _ in scanned:
+            known.update(RESERVED_ID.findall(visible_source(text, include_comments=True)))
+    identifiers = [pasted_id("r", value, known) for value in identifiers]
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError("duplicate requested approval ID")
+    selected = set(identifiers)
+    unknown = selected - available
+    if unknown:
+        raise ValueError("unknown proofreading ID: " + ", ".join(sorted(unknown)))
+    return selected
+
+
+def show(root: Path, identifier: str, build_dir: str | None) -> None:
+    scanned = scan(root, build_dir=build_dir)
+    selected = select_pending(root, scanned, [identifier])
+    for path, _, _, entries in scanned:
+        for entry in entries:
+            if entry.id in selected:
+                print(f"{path.relative_to(root)}:{entry.line}: {entry.id} {entry.kind} pending")
+                print(f"Old:\n{entry.old}\nNew:\n{entry.new}")
+                return
 
 
 def approve(root: Path, identifiers: list[str], all_ids: bool, author: str,
@@ -178,19 +189,7 @@ def approve(root: Path, identifiers: list[str], all_ids: bool, author: str,
     if bool(identifiers) == all_ids:
         raise ValueError("approve requires either IDs or --all")
     scanned = scan(root, build_dir=build_dir)
-    available = {entry.id for _, _, _, entries in scanned for entry in entries}
-    known = available.copy()
-    if any(re.fullmatch(SHORT_NUMBER, value) for value in identifiers):
-        known.update(historical_ids(root))
-        for _, _, text, _ in scanned:
-            known.update(RESERVED_ID.findall(visible_source(text, include_comments=True)))
-    identifiers = [pasted_id("r", value, known) for value in identifiers]
-    if len(set(identifiers)) != len(identifiers):
-        raise ValueError("duplicate requested approval ID")
-    selected = available if all_ids else set(identifiers)
-    unknown = selected - available
-    if unknown:
-        raise ValueError("unknown proofreading ID: " + ", ".join(sorted(unknown)))
+    selected = select_pending(root, scanned, None if all_ids else identifiers)
     if not selected:
         raise ValueError("no pending proofreading corrections to approve")
     changes, records = [], []
@@ -264,9 +263,9 @@ def approve(root: Path, identifiers: list[str], all_ids: bool, author: str,
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for action in ("install", "new", "list", "check", "approve", "prepare-release"):
+    for action in ("install", "new", "list", "show", "check", "approve", "prepare-release"):
         command = sub.add_parser(action)
-        command.add_argument("--root", type=Path, default=Path.cwd())
+        command.add_argument("--root", type=Path)
         command.add_argument("--build-dir", help=argparse.SUPPRESS)
         if action == "install":
             command.add_argument("--upgrade", action="store_true",
@@ -275,17 +274,21 @@ def main(argv=None) -> int:
             command.add_argument("--kind", choices=["add", "delete", "replace"], required=True)
             command.add_argument("--old")
             command.add_argument("--new")
+        elif action == "show":
+            command.add_argument("identifier")
         elif action == "approve":
             command.add_argument("identifiers", nargs="*")
             command.add_argument("--all", action="store_true")
             command.add_argument("--author", required=True)
     args = parser.parse_args(argv)
     try:
-        root = safe_root(args.root)
+        root = safe_root(args.root) if args.root is not None else manuscript_root(Path.cwd())
         if args.action == "install":
             install_style(root, "r", args.upgrade)
         elif args.action == "new":
             new(root, args.kind, args.old, args.new, args.build_dir)
+        elif args.action == "show":
+            show(root, args.identifier, args.build_dir)
         elif args.action == "approve":
             approve(root, args.identifiers, args.all, args.author, args.build_dir)
         elif args.action == "prepare-release":

@@ -3,28 +3,24 @@
 from __future__ import annotations
 
 import argparse
-import json
-import os
 import re
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from review_ids import ID_SUFFIX, RESERVATIONS, install_style, issue_ids, pasted_id, safe_root
+from review_ids import (ID_SUFFIX, RESERVATIONS, install_style, issue_ids, manuscript_root,
+                        manuscript_tree, pasted_id, safe_root)
 
 ID = re.compile("p" + ID_SUFFIX)
 LITERAL = {"verbatim", "verbatim*", "Verbatim", "Verbatim*", "BVerbatim", "LVerbatim", "lstlisting", "minted", "comment"}
-SKIP = {".git", "build", "dist", "output", "archives", "submission", "submissions",
-        ".venv", ".uv-cache", "__pycache__"}
 TOKEN = re.compile(r"\\([A-Za-z@]+|.)", re.S)
 SETTINGS = {"paragraphidfont", "paragraphidwidth", "paragraphnotefont", "paragraphnotewidth"}
 MARKS = {"paraid", "paranote", "ParagraphIDsOn", "ParagraphIDsOff"}
 PACKAGES = {"paragraphids", "showkeys", "kichoproof"}
 
 
-def visible_source(text: str, include_comments: bool = False) -> str:
-    """Blank comments and common literal environments, preserving offsets."""
-    chars = list(text)
+def inactive_spans(text: str):
+    """Yield the offsets of real comments and literal examples."""
     i = 0
     while i < len(text):
         end = i
@@ -32,14 +28,11 @@ def visible_source(text: str, include_comments: bool = False) -> str:
             end = text.find("\n", i)
             if end < 0:
                 end = len(text)
-            if include_comments:
-                i = end
-                continue
         elif text[i] == "\\":
-            env = re.match(r"\\begin\s*\{([^}]+)\}", text[i:])
+            env = re.match(r"\\begin(?:\s|%[^\n]*\n)*\{([^}]+)\}", text[i:])
             verb = re.match(r"\\verb\*?(?![A-Za-z])", text[i:])
             if env and env[1] in LITERAL:
-                close = re.search(r"\\end\s*\{" + re.escape(env[1]) + r"\}", text[i + env.end():])
+                close = re.search(r"\\end(?:\s|%[^\n]*\n)*\{" + re.escape(env[1]) + r"\}", text[i + env.end():])
                 end = len(text) if close is None else i + env.end() + close.end()
             elif verb and i + verb.end() < len(text):
                 start = i + verb.end()
@@ -51,45 +44,29 @@ def visible_source(text: str, include_comments: bool = False) -> str:
                 i += token.end() if token else 1
                 continue
         if end > i:
-            for j in range(i, end):
-                if chars[j] != "\n":
-                    chars[j] = " "
+            yield i, end, text[i] == "%"
             i = end
         else:
             i += 1
+
+
+def visible_source(text: str, include_comments: bool = False) -> str:
+    """Blank comments and common literal environments, preserving offsets."""
+    chars = list(text)
+    for start, end, comment in inactive_spans(text):
+        if not (include_comments and comment):
+            for j in range(start, end):
+                if chars[j] != "\n":
+                    chars[j] = " "
     return "".join(chars)
 
 
-def is_kicho_export(directory: Path) -> bool:
-    manifest = directory / "manifest.json"
-    if manifest.is_symlink():
-        return False
-    try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return (isinstance(data, dict) and isinstance(data.get("kicho_version"), str)
-            and isinstance(data.get("project"), str))
-
-
-def manuscript_files(root: Path):
-    if root.is_file():
-        return [root]
-    paths = []
-    for directory, names, files in os.walk(root, followlinks=False):
-        base = Path(directory)
-        names[:] = sorted(name for name in names if name not in SKIP
-                          and not (base / name).is_symlink()
-                          and not is_kicho_export(base / name))
-        paths.extend(base / name for name in sorted(files) if name.endswith(".tex"))
-    return sorted(paths)
-
-
-def occurrences(root: Path, include_comments: bool = False):
-    paths = manuscript_files(root)
+def occurrences(root: Path, include_comments: bool = False, build_dir: str | None = None):
+    paths = [root] if root.is_file() else sorted(
+        base / name for base, files in manuscript_tree(root, build_dir) for name in files
+        if name.endswith(".tex"))
     for path in paths:
-        relative = path.relative_to(root) if root.is_dir() else Path(path.name)
-        if any(part in SKIP for part in relative.parts) or path.is_symlink():
+        if path.is_symlink():
             continue
         text = path.read_text(encoding="utf-8")
         clean = visible_source(text, include_comments)
@@ -99,25 +76,6 @@ def occurrences(root: Path, include_comments: bool = False):
             match = re.match(r"\s*\{([^{}]*)\}", clean[token.end():])
             if match:
                 yield match[1], path, text.count("\n", 0, token.start()) + 1
-
-
-def issuance_scope(root: Path) -> Path:
-    if root.is_symlink():
-        raise ValueError(f"refusing symbolic-link root: {root}")
-    if root.is_dir():
-        return safe_root(root)
-    # A section file in a manuscript shares its style and number sequence.
-    directory = safe_root(root.parent)
-    for parent in (directory, *directory.parents):
-        if parent == Path.home() or parent == parent.parent:
-            break
-        if ((parent / "paragraphids.sty").is_file() or (parent != directory and (parent / RESERVATIONS).is_file())
-                or (parent / "kicho.conf").is_file()
-                or ((parent / ".latexmkrc").is_file() and (parent / "main.tex").is_file())):
-            return parent
-        if (parent / ".git").exists():
-            break
-    return root
 
 
 def skip_space(text: str, position: int) -> int:
@@ -161,6 +119,13 @@ def optional_group(text: str, position: int):
     return group(text, start, "[") if text[start:start + 1] == "[" else (position, position)
 
 
+def paranote_end(clean: str, position: int) -> int:
+    _, end = optional_group(clean, position)
+    _, end = group(clean, end)
+    _, end = group(clean, end)
+    return end
+
+
 def target_command(text: str, position: int):
     position = skip_space(text, position)
     if text[position:position + 1] == "{":
@@ -171,7 +136,7 @@ def target_command(text: str, position: int):
     return (token[1], token.end()) if token else ("", position)
 
 
-def editorial_spans(text: str):
+def editorial_spans(text: str, strip_notes: bool = False):
     """Yield whole commands to comment, and any unrelated package replacement."""
     clean = visible_source(text)
     covered = 0
@@ -181,10 +146,11 @@ def editorial_spans(text: str):
         name = token[1]
         end = token.end()
         replacement = ""
-        if name in {"paraid", "paranote"}:
-            if name == "paranote":
-                _, end = optional_group(clean, end)
-                _, end = group(clean, end)
+        if name == "paranote":
+            end = paranote_end(clean, end)
+            if strip_notes:
+                replacement = None
+        elif name == "paraid":
             _, end = group(clean, end)
         elif name in {"ParagraphIDsOn", "ParagraphIDsOff"}:
             pass
@@ -234,9 +200,61 @@ def editorial_spans(text: str):
         yield start, end, replacement
 
 
-def release_source(text: str) -> str:
+def comment_blocks(text: str):
+    """Group adjacent TeX comments so a commented note can span several lines."""
+    block = []
+    for start, end, comment in inactive_spans(text):
+        if not comment:
+            continue
+        if block and text[block[-1][1]:start].strip():
+            yield block
+            block = []
+        block.append((start, end))
+    if block:
+        yield block
+
+
+def strip_commented_notes(text: str) -> str:
+    output = []
+    cursor = 0
+    for block in comment_blocks(text):
+        first = block[0][0]
+        raw = text[first:block[-1][1]]
+        if r"\paranote" not in raw:
+            continue
+        # Unwrap the comment layer for parsing only. Source offsets stay intact.
+        mask = list(raw)
+        for start, _ in block:
+            index = start - first
+            while index < len(mask) and mask[index] == "%":
+                mask[index] = " "
+                index += 1
+        unwrapped = "".join(mask)
+        clean = visible_source(unwrapped)
+        for token in TOKEN.finditer(visible_source(unwrapped, include_comments=True)):
+            if token[1] != "paranote" or first + token.start() < cursor:
+                continue
+            args = token.end()
+            # A bare mention of the command in an ordinary comment is prose.
+            # A preceding percent sign in that prose need not start another layer.
+            if clean[token.start()] == " ":
+                tail = visible_source(unwrapped[args:])
+                if not tail.lstrip().startswith(("[", "{")):
+                    continue
+                end = args + paranote_end(tail, 0)
+            else:
+                if not clean[args:].lstrip().startswith(("[", "{")):
+                    continue
+                end = paranote_end(clean, args)
+            output.append(text[cursor:first + token.start()])
+            cursor = first + end
+    output.append(text[cursor:])
+    return "".join(output)
+
+
+def release_source(text: str, strip_notes: bool = False) -> str:
     """Comment literal editorial commands without introducing blank paragraphs."""
-    spans = list(editorial_spans(text))
+    spans = list(editorial_spans(text, strip_notes))
     output = []
     cursor = 0
     for start, end, replacement in spans:
@@ -245,12 +263,19 @@ def release_source(text: str) -> str:
         eol = text.find("\n", end)
         if eol < 0:
             eol = len(text)
-        if not visible_source(text[end:eol]).strip():
+        ends_line = re.fullmatch(r"[ \t\r]*(?:%[^\n]*)?", text[end:eol])
+        output.append(text[cursor:start])
+        if replacement is None:
+            # Preserve a comment-only line or the token boundary of an inline note.
+            line_start = text.rfind("\n", 0, start) + 1
+            output.append("%" if ends_line and not text[line_start:start].strip() else "{}")
+            cursor = end
+            continue
+        if ends_line:
             end = eol
         raw = text[start:end]
         commented = "\n".join(line if line.lstrip().startswith("%") else "% " + line
                               for line in raw.split("\n"))
-        output.append(text[cursor:start])
         output.append(commented)
         if replacement:
             output.append("\n" + replacement)
@@ -261,7 +286,7 @@ def release_source(text: str) -> str:
     result = "".join(output)
     if list(editorial_spans(result)):
         raise ValueError("active editorial command remains after release preparation")
-    return result
+    return strip_commented_notes(result) if strip_notes else result
 
 
 def has_review_material(text: str) -> bool:
@@ -271,7 +296,7 @@ def has_review_material(text: str) -> bool:
             or bool(re.search(r"\b(?:paragraphids|showkeys|kichoproof)\b", clean)))
 
 
-def prepare_release(root: Path) -> bool:
+def prepare_release(root: Path, strip_notes: bool = False) -> bool:
     """Internal submit operation, applied only to an already-created staging copy."""
     if not root.is_dir() or not (root / "main.tex").is_file():
         raise ValueError("release preparation requires a staging directory with main.tex")
@@ -281,8 +306,11 @@ def prepare_release(root: Path) -> bool:
     changes = []
     remove = []
     review = False
+    suffixes = {".tex", ".sty", ".cls", ".ltx"}
+    if strip_notes:
+        suffixes.update({".bbl", ".clo", ".def", ".cfg", ".tikz"})
     for path in sorted(root.rglob("*")):
-        if path.suffix not in {".tex", ".sty", ".cls", ".ltx"} and path.name != RESERVATIONS:
+        if path.suffix.lower() not in suffixes and path.name != RESERVATIONS:
             continue
         if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
             raise ValueError(f"refusing a symlink release source: {path}")
@@ -297,7 +325,7 @@ def prepare_release(root: Path) -> bool:
         text = raw.decode("utf-8")
         review = review or has_review_material(text)
         try:
-            result = release_source(text)
+            result = release_source(text, strip_notes)
         except ValueError as error:
             raise ValueError(f"{path.relative_to(root)}: {error}") from error
         if result != text:
@@ -315,6 +343,8 @@ def main(argv=None):
     parser.add_argument("action", choices=["install", "new", "check", "find", "prepare-release"])
     parser.add_argument("identifier", nargs="?")
     parser.add_argument("--root", type=Path)
+    parser.add_argument("--build-dir", help=argparse.SUPPRESS)
+    parser.add_argument("--strip-notes", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--upgrade", action="store_true",
                         help="update an unmodified older package with install")
     parser.add_argument("--count", type=int, default=1)
@@ -325,29 +355,31 @@ def main(argv=None):
         parser.error("only find accepts a positional ID; use --root for the manuscript path")
     if args.upgrade and args.action != "install":
         parser.error("--upgrade applies only to install")
+    if args.strip_notes and args.action != "prepare-release":
+        parser.error("--strip-notes applies only to arXiv release preparation")
     if args.action == "prepare-release" and args.root is None:
         parser.error("internal release preparation requires an explicit staging --root")
     if args.root is None:
-        args.root = Path.cwd()
+        args.root = manuscript_root(Path.cwd())
     if not args.root.exists():
         parser.error("--root does not exist")
     if args.action == "install":
         install_style(args.root, "p", args.upgrade)
         return 0
     if args.action == "prepare-release":
-        print("review" if prepare_release(args.root) else "plain")
+        print("review" if prepare_release(args.root, args.strip_notes) else "plain")
         return 0
     if args.action == "find" and not args.identifier:
         parser.error("find requires an ID")
     if args.count < 1:
         parser.error("--count must be positive")
     if args.action == "new":
-        scope = issuance_scope(args.root)
-        used = {row[0] for row in occurrences(scope, include_comments=True)}
-        for value in issue_ids(scope, "p", used, args.count):
+        scope = safe_root(args.root) if args.root.is_dir() else manuscript_root(args.root)
+        used = {row[0] for row in occurrences(scope, include_comments=True, build_dir=args.build_dir)}
+        for value in issue_ids(scope, "p", used, args.count, args.build_dir):
             print("\\paraid{" + value + "}")
         return 0
-    rows = list(occurrences(args.root, args.include_comments))
+    rows = list(occurrences(args.root, args.include_comments, args.build_dir))
     if args.action == "find":
         identifier = pasted_id("p", args.identifier, {row[0] for row in rows})
         found = [row for row in rows if row[0] == identifier]

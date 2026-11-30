@@ -170,7 +170,7 @@ kicho_submit_validate_metadata() {
 }
 
 kicho_submit_arxiv() (
-    local destination="$1" bbl
+    local destination="$1" strip_notes="$2" verify_engine="$3" bbl
     bbl="$(kicho_project_output bbl)"
 
     if ! kicho_submit_check_destination "$destination"; then
@@ -241,7 +241,9 @@ kicho_submit_arxiv() (
         return 1
     fi
 
-    if ! kicho_paraids_run prepare-release --root "$source_directory" >/dev/null; then
+    set -- prepare-release --root "$source_directory"
+    [[ "$strip_notes" != true ]] || set -- "$@" --strip-notes
+    if ! kicho_review_run paraids "$@" >/dev/null; then
         return 1
     fi
 
@@ -270,6 +272,11 @@ kicho_submit_arxiv() (
     ); then
         kicho_error "could not create arxiv-source.zip."
         return 1
+    fi
+
+    if [[ -n "$verify_engine" ]]; then
+        python3 "$KICHO_LIB_DIR/verify_arxiv.py" "$package_directory/arxiv-source.zip" \
+            "$temporary_directory/verify" "$verify_engine" || return 1
     fi
 
     local created_at

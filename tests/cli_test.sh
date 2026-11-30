@@ -14,7 +14,7 @@ trap 'rm -rf "$test_root"' EXIT HUP INT TERM
 
 run_in "$test_root" "$KICHO" --version
 assert_status 0 '--version'
-[[ "$(<"$command_stdout")" == 'kicho 0.2.0' ]] || fail 'unexpected --version output'
+[[ "$(<"$command_stdout")" == 'kicho 0.3.0' ]] || fail 'unexpected --version output'
 
 run_in "$test_root" "$KICHO"
 assert_status 0 'empty command'
@@ -261,6 +261,17 @@ assert_contains 'output was specified more than once' "$command_stderr" 'submit 
 run_in "$project" "$KICHO" submit --arxiv --arxiv
 assert_status 1 'submit duplicate arXiv option'
 assert_contains "option '--arxiv' was specified more than once" "$command_stderr" 'submit duplicate arXiv error'
+
+for option in --strip-notes --verify; do
+    run_in "$project" "$KICHO" submit "$option"
+    assert_status 1 "submit $option without --arxiv"
+    assert_contains 'require --arxiv' "$command_stderr" 'arXiv-only option'
+    run_in "$project" "$KICHO" submit --arxiv "$option" "$option"
+    assert_status 1 "submit duplicate $option"
+    assert_contains 'specified more than once' "$command_stderr" 'duplicate arXiv-only option'
+done
+run_in "$project" "$KICHO" submit --arxiv --verify=unknown
+assert_status 1 'unknown verification engine'
 
 run_in "$project" "$KICHO" archive unexpected
 assert_status 1 'archive with argument'

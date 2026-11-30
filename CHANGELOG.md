@@ -4,6 +4,21 @@ All notable user-visible changes to Kicho are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
+- Issue paragraph and correction IDs from one manuscript ledger, including
+  when working inside a chapter. Previously reserved chapter numbers are
+  respected even before the snippets are pasted.
+- Exclude the configured build directory from paragraph ID checks, lookup
+  and allocation, matching proofreading commands.
+- Paste a number into `kicho proofread show 0042` to see the pending correction's
+  location, original text and proposed text.
+- Use `kicho submit --arxiv --strip-notes` to omit active and commented
+  `\paranote` contents from the public sources.
+- Use `kicho submit --arxiv --verify` to compile the finished ZIP locally
+  before saving it. Verification defaults to LuaLaTeX and also supports
+  `--verify=pdflatex` and `--verify=xelatex`.
+
 ## [0.2.0] - 2026-11-30
 
 Kicho 0.2.0 brings English and Japanese project templates, source checks,

@@ -42,12 +42,14 @@ kicho proofread new --kind add --new 'New text' [--root DIRECTORY]
 kicho proofread new --kind delete --old 'Old text' [--root DIRECTORY]
 kicho proofread new --kind replace --old 'Old text' --new 'New text' [--root DIRECTORY]
 kicho proofread list [--root DIRECTORY]
+kicho proofread show ID [--root DIRECTORY]
 kicho proofread check [--root DIRECTORY]
 kicho proofread approve ID [ID ...] --author NAME [--root DIRECTORY]
 kicho proofread approve --all --author NAME [--root DIRECTORY]
 ```
 
-The root defaults to the current directory. `install` copies `kichoproof.sty`.
+Review commands default to the enclosing manuscript (see Review ID format).
+`install` copies `kichoproof.sty`.
 Use `install --upgrade` to update an unmodified bundled v0.1 copy. Add
 `\usepackage{kichoproof}` to the preamble explicitly. `new` prints a snippet;
 it does not insert it. New correction IDs are single words such as `r0001`.
@@ -60,7 +62,10 @@ and inline math are supported; mark a complete display environment rather than
 putting a correction across environment boundaries. Verbatim material,
 macro-generated corrections, and nested correction commands are unsupported.
 
-`list` reports file, line, ID, and kind. `check` validates literal commands,
+`list` reports file, line, ID, and kind. `show` also prints the literal old and
+new text of one pending correction. It accepts the same full or copied ID as
+`approve` and leaves the manuscript and approval history untouched.
+`check` validates literal commands,
 balanced arguments, unique IDs, and the absence of nested corrections. Comments
 and common verbatim/listing environments are ignored. Scans exclude archives,
 build outputs, submission directories, and manifest-identified Kicho exports;
@@ -100,7 +105,7 @@ kicho paraids find p0003 --root PATH
 kicho paraids check --root PATH
 ```
 
-The root defaults to the current directory. `install` copies the bundled
+Review commands default to the enclosing manuscript. `install` copies the bundled
 package to an existing manuscript directory without editing any TeX source.
 It succeeds without changes for an identical copy. Use `install --upgrade` to
 replace an unmodified bundled v0.4 copy. Both installers preserve customized
@@ -109,7 +114,8 @@ packages and refuse symbolic-link destinations. `init` does not insert tags.
 `new`, `find`, and `check` retain the existing helper's literal UTF-8 scanning
 and do not edit sources. `new` reserves commented IDs. `find` and `check` accept
 `--include-comments`. Directory scans exclude archives, submission/submissions,
-build outputs, and Kicho export directories identified by their manifest. An
+build outputs (including the effective configured build directory), and Kicho
+export directories identified by their manifest. An
 explicit file or export root can still be searched. Scope other historical
 versions explicitly. New paragraph IDs are single words such as `p0001`.
 The package retains the independent show/hide switch, physical-left placement,
@@ -123,8 +129,8 @@ nonzero when the ID is absent, and `check` when IDs are invalid or duplicated.
 
 The source and CLI use the complete ID. The PDF prints just the digits in the
 paragraph margin, and includes the `r` in a red correction label. Double-click
-the digits in either place and paste them into `paraids find` or `proofread
-approve`. For example, `paraids find 0001` looks up `p0001`. Keep the leading
+the digits in either place and paste them into `paraids find`, `proofread show`
+or `proofread approve`. For example, `paraids find 0001` looks up `p0001`. Keep the leading
 zeros. If the digits could also have been selected inside an older ID, use the
 complete prefixed ID to identify the intended mark.
 Each manuscript numbers paragraphs (`p0001`) and corrections (`r0001`)
@@ -132,9 +138,15 @@ independently. Four decimal digits expand to five after 9999. Numbers belong
 to the issued tag even when text moves.
 
 `new` records the highest issued number for each batch in the manuscript's
-`.kicho-review-ids` text file. When given a section file, `paraids new` shares
-the enclosing manuscript's package, source scan and sequence. For a standalone
-file it reserves beside the file. A reservation takes effect
+`.kicho-review-ids` text file. From a subdirectory, both ID commands use the
+nearest enclosing manuscript for the package, scan and sequence. Project
+configuration or a `main.tex` identifies the manuscript. Local styles and an
+existing ledger also identify standalone drafts. Discovery stops at a Git
+boundary. An explicit directory `--root` selects that scope. With a section
+file, `paraids new --root FILE` also uses its enclosing manuscript. A
+standalone file reserves beside itself. Older reservations under source
+subdirectories count toward the next number, including unpasted snippets.
+A reservation takes effect
 before the snippet is printed, including when several commands run at once.
 The next number follows both the reservations and the IDs found in scope.
 Keep this file with the working manuscript. `archive` saves it in the source
@@ -490,7 +502,7 @@ kicho VERSION
 Example:
 
 ```text
-kicho 0.2.0
+kicho 0.3.0
 ```
 
 ---
@@ -763,7 +775,7 @@ Create a local submission package without uploading it anywhere.
 
 ```text
 kicho submit [--build] [--output DIRECTORY]
-kicho submit --arxiv [--build] [--output DIRECTORY]
+kicho submit --arxiv [--build] [--strip-notes] [--verify[=ENGINE]] [--output DIRECTORY]
 ```
 
 ```text
@@ -808,6 +820,18 @@ submission/
 ├── arxiv-metadata.txt
 └── manifest.json
 ```
+
+`--strip-notes` removes literal `\paranote` commands and their contents from
+the packaged TeX sources, including already-commented and multiline notes.
+Ordinary comments, literal examples and working files are preserved. The
+default export continues to comment out active notes.
+
+`--verify` extracts the finished ZIP into an empty directory and runs
+latexmk there with the packaged bibliography and no project startup file.
+The default engine is LuaLaTeX, matching the templates. `--verify=pdflatex`
+and `--verify=xelatex` select other engines. Compilation errors, missing
+PDF output or unresolved references/citations stop the export before a
+destination or new metadata draft is published. This is a local TeX check.
 
 The ZIP contains flattened `main.tex`, the selected compiled `.bbl` renamed to `main.bbl`,
 the `figures/` directory, and project-local style/class dependencies, including

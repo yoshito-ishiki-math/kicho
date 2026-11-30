@@ -106,6 +106,10 @@ arXivへのアップロード用ZIPを作成します。`--build`でPDF・文献
 また、プロジェクト直下に、確認・再利用のための`arxiv-metadata.txt`の草稿を作成します。
 Kicho自身はアップロードを行いません。
 
+`kicho submit --arxiv --strip-notes --verify` で、共著者向けの `\paranote` を
+コメントアウト済みの分も含めて除き、完成したZIPを手元で組版してから保存できます。
+メモの削除と組版の確認は個別にも指定できます。
+
 以前のパッケージを残す場合や改訂版を準備する場合は、プロジェクト内の別の出力先を指定します。
 
 ```bash
@@ -249,10 +253,12 @@ kicho paraids check --root MyPaper
 kicho proofread install --root MyPaper
 kicho proofread new --root MyPaper --kind replace --old '元の文章' --new '修正後の文章'
 kicho proofread list --root MyPaper
+kicho proofread show 0001 --root MyPaper
 kicho proofread check --root MyPaper
 ```
 
-PDFでは修正箇所がID付きの赤字になります。著者の承認を得たら、`new` または
+PDFからコピーした数字を `show` に渡すと、修正箇所のファイル名と行番号、変更前後の文章を読めます。
+章のフォルダで実行しても、採番と検索の対象は同じ原稿全体です。著者の承認を得たら、`new` または
 `list` に表示されたIDを指定して赤字を解除し、PDFを再ビルドします。
 
 ```bash

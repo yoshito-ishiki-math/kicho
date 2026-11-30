@@ -137,37 +137,33 @@ for project in "$english_project" "$japanese_project"; do
         exit 1
     fi
     # Compile an extracted arXiv ZIP, without the working source tree or .bib files.
-    if ! (cd -- "$project" && "$KICHO" submit --arxiv --output arxiv-export); then
+    if ! (cd -- "$project" && "$KICHO" submit --arxiv --strip-notes --verify --output arxiv-export); then
         printf 'Could not create arXiv smoke package: %s\n' "$project" >&2
         exit 1
     fi
-    isolated="$(mktemp -d "$test_root/arxiv-unpacked.XXXXXX")" || exit 1
-    python3 - "$project/arxiv-export/arxiv-source.zip" "$isolated" <<'PYZIP'
-from pathlib import Path
+    python3 - "$project/arxiv-export/arxiv-source.zip" <<'PYZIP'
 import sys
 import zipfile
 with zipfile.ZipFile(sys.argv[1]) as archive:
-    archive.extractall(sys.argv[2])
-assert (Path(sys.argv[2]) / '.parts/export-body.tex').is_file()
-assert not list(Path(sys.argv[2]).rglob('*.bib'))
+    assert '.parts/export-body.tex' in archive.namelist()
+    assert not any(name.endswith('.bib') for name in archive.namelist())
+    for name in archive.namelist():
+        if name.endswith('.tex'):
+            assert b'\\paranote' not in archive.read(name), name
 PYZIP
-    if ! (
-        cd -- "$isolated" &&
-        export TEXMFVAR &&
-        lualatex -interaction=nonstopmode -halt-on-error main.tex &&
-        lualatex -interaction=nonstopmode -halt-on-error main.tex
-    ); then
-        printf 'Extracted arXiv sources did not compile: %s\n' "$project" >&2
-        exit 1
-    fi
-    if grep -E "(Citation|Reference).*undefined" "$isolated/main.log" >/dev/null; then
-        printf 'Extracted arXiv sources have unresolved citations or references.\n' >&2
-        exit 1
-    fi
     if ! (cd -- "$project" && "$KICHO" archive && "$KICHO" paraids check); then
         printf 'Paragraph-ID checks failed after archiving: %s\n' "$project" >&2
         exit 1
     fi
 done
+
+printf '\nUnresolved reference: \\ref{kicho-nonexistent}.\n' >> "$english_project/sections/introduction.tex"
+if (cd -- "$english_project" && "$KICHO" submit --arxiv --verify --output unresolved) \
+        > "$test_root/unresolved.log" 2>&1 || [[ -e "$english_project/unresolved" ]] ||
+        ! grep -F 'kicho-nonexistent' "$test_root/unresolved.log" >/dev/null; then
+    cat "$test_root/unresolved.log" >&2
+    printf 'ZIP verification did not report the unresolved reference.\n' >&2
+    exit 1
+fi
 
 printf 'Template smoke tests passed.\n'

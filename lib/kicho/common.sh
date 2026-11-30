@@ -1,7 +1,19 @@
 # shellcheck shell=bash
 # Common constants and functions for Kicho.
 
-readonly KICHO_VERSION="0.2.0"
+readonly KICHO_VERSION="0.3.0"
+
+kicho_review_run() {
+    local command="$1"
+    shift
+    kicho_require_python || return 1
+    if [[ -n "$KICHO_OPTION_BUILD_SET" ]]; then
+        set -- "$@" --build-dir "$KICHO_OPTION_BUILD"
+    elif [[ -n "$KICHO_ENV_BUILD_SET" ]]; then
+        set -- "$@" --build-dir "$KICHO_ENV_BUILD"
+    fi
+    python3 "$KICHO_LIB_DIR/$command.py" "$@"
+}
 
 kicho_error() {
     printf 'Error: %s\n' "$1" >&2
