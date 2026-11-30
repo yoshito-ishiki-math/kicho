@@ -41,9 +41,9 @@ Kicho currently implements:
 
 `v0.2.0-alpha.1` established the workflow and diagnostics baseline, and
 `v0.2.0-alpha.2` added compatibility fixes found through representative project
-use. `v0.2.0-alpha.3` packages the subsequent workflow, submission, and safety
-improvements for active-project validation before the CLI moves to beta and
-then to the stable `v0.2.0` release.
+use. `v0.2.0-alpha.3` added arXiv packaging and workflow improvements.
+The stable `v0.2.0` release adds paragraph IDs, author-approved proofreading,
+configurable project paths, and more complete archives and submissions.
 
 ### Completed for the prerelease
 
@@ -66,7 +66,7 @@ then to the stable `v0.2.0` release.
 - [x] Audit README, SPEC, DESIGN, AI, TODO, and CHANGELOG
 - [x] Make LaTeX Workshop save builds use `latexmk` on iCloud Drive paths
 
-### Before promoting to v0.2.0-beta.1
+### Prerelease milestones
 
 - [x] Confirm the GitHub Actions workflow passes after push
 - [x] Use the prerelease on representative English and Japanese projects
@@ -74,15 +74,11 @@ then to the stable `v0.2.0` release.
 - [x] Release the accumulated compatibility fixes as `v0.2.0-alpha.2`
 - [x] Choose `v0.2.0-alpha.3` as the next prerelease
 - [x] Publish `v0.2.0-alpha.3`
-- [ ] Confirm `v0.2.0-alpha.3` on active English and Japanese projects
-- [ ] Freeze the command names and primary output formats for the beta
-- [ ] Promote the version to `v0.2.0-beta.1`
 
-### Before promoting to v0.2.0
+### Stable release
 
-- [ ] Resolve beta regressions without adding unrelated features
-- [ ] Promote the version to `0.2.0`
-- [ ] Add the final changelog date and create the annotated release tag
+- [x] Set the CLI and archive manifest version to `0.2.0`
+- [x] Record the stable release changes in the dated changelog
 
 ---
 
@@ -149,6 +145,7 @@ then to the stable `v0.2.0` release.
 
 ### Compatibility and Distribution
 
+- [ ] Continue checking upgrades on active English and Japanese projects
 - [ ] Test direct MacTeX, TeXShop, and LaTeX Workshop workflows
 - [ ] Investigate Linux support
 - [ ] Decide the installation and upgrade mechanism

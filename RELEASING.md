@@ -3,11 +3,8 @@
 Kicho uses semantic versioning. Prerelease identifiers are used while a new
 minor release is receiving CI and real-project validation.
 
-The current prerelease is `0.2.0-alpha.3`, containing arXiv packaging, writable
-LuaTeX cache handling, source splitting improvements, and file-transformation
-safety fixes. Confirm it on active English and Japanese projects, then freeze
-the command names and primary output formats before promoting Kicho to
-`0.2.0-beta.1`.
+The current stable version is `0.2.0`. It follows `0.2.0-alpha.3` and
+includes paragraph IDs, author-approved corrections, and portable exports.
 
 ## Release Checklist
 
@@ -30,7 +27,8 @@ the command names and primary output formats before promoting Kicho to
    git push origin vVERSION
    ```
 
-9. Create the corresponding GitHub release from the CHANGELOG entry.
+9. Create the corresponding GitHub release from the CHANGELOG entry. Mark a
+   stable release as Latest and a prerelease as a prerelease.
 
 Do not tag a release when the work tree is dirty or the required CI workflow is
 failing.

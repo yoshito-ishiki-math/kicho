@@ -4,6 +4,17 @@ All notable user-visible changes to Kicho are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
+Kicho 0.2.0 brings English and Japanese project templates, source checks,
+archives, and standard and arXiv submissions to the stable release series.
+Paragraph IDs and author-approved corrections now support four-digit numbers
+copied from a review PDF. Existing twelve-digit IDs remain valid.
+
+To enable short IDs in a manuscript using the older bundled styles, run
+`kicho paraids install --upgrade` and `kicho proofread install --upgrade` in
+the manuscript directory. Each command updates its unmodified bundled style.
+
 ### Added
 
 - Add `proofread install/new/list/check/approve` and `kichoproof.sty` for red
@@ -42,6 +53,8 @@ All notable user-visible changes to Kicho are documented in this file.
 - Check the Bash syntax of each shell file individually in the test harness
 
 ### Fixed
+
+- Run CI on macOS 15 and update BasicTeX together with its installed tools
 
 - Preserve active references beside literal environments, preventing missing
   export dependencies and unsafe cleanup of original figures
