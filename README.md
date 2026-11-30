@@ -274,7 +274,7 @@ Corrections show red text and their IDs in the PDF. To record author approval,
 use the ID printed by `new` or `list`:
 
 ```bash
-kicho proofread approve r-0123456789ab --author 'Author Name' --root MyPaper
+kicho proofread approve r0001 --author 'Author Name' --root MyPaper
 cd MyPaper
 kicho build
 ```

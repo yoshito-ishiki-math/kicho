@@ -10,16 +10,16 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import stat
 import sys
-import tempfile
 import uuid
 
 sys.dont_write_bytecode = True
 from paraids import TOKEN, SKIP, group, is_kicho_export, visible_source
+from review_ids import ID_SUFFIX, SHORT_NUMBER, atomic_write, install_style, issue_ids, pasted_id, safe_root
 
-ID = re.compile(r"r-[0-9a-f]{12}\Z")
+ID = re.compile("r" + ID_SUFFIX)
+RESERVED_ID = re.compile(r"\br" + ID_SUFFIX + r"\b", re.ASCII)
 COMMANDS = {"kichoadd": "add", "kichodelete": "delete", "kichoreplace": "replace"}
 SUFFIXES = {".tex", ".sty", ".cls", ".ltx"}
 
@@ -60,17 +60,6 @@ def corrections(text: str) -> list[Correction]:
         found.append(Correction(identifier, kind, token.start(), position,
                                 text.count("\n", 0, token.start()) + 1, old, new))
     return found
-
-
-def safe_root(root: Path) -> Path:
-    root = root.absolute()
-    # macOS exposes /tmp and /var through system-owned aliases.
-    for part in (root, *root.parents):
-        if part.is_symlink() and part not in {Path("/tmp"), Path("/var")}:
-            raise ValueError(f"refusing symbolic-link root: {part}")
-    if not root.is_dir():
-        raise ValueError("root must be an existing manuscript directory")
-    return root.resolve()
 
 
 def sources(root: Path, *, staged: bool = False, build_dir: str | None = None):
@@ -135,20 +124,24 @@ def ensure_approved(root: Path) -> None:
                          "record author approval with kicho proofread approve, then rebuild")
 
 
-def install(root: Path) -> None:
-    source = Path(__file__).resolve().parent / "latex/kichoproof.sty"
-    target = root / source.name
-    data = source.read_bytes()
-    if target.is_symlink():
-        raise ValueError("refusing symbolic-link package destination")
-    if target.exists():
-        if target.is_file() and target.read_bytes() == data:
-            print(f"Already current: {target}")
-            return
-        raise ValueError("existing package differs; preserve local changes before updating")
-    with target.open("xb") as output:
-        output.write(data)
-    print(f"Installed: {target}")
+def historical_ids(root: Path):
+    history = root / "archives/proofread"
+    if history.parent.is_symlink() or history.is_symlink():
+        raise ValueError(f"refusing symbolic-link history: {history}")
+    for manifest in history.glob("*/manifest.json"):
+        if manifest.parent.is_symlink() or manifest.is_symlink() or not manifest.is_file():
+            raise ValueError(f"refusing nonregular approval history: {manifest}")
+        try:
+            records = json.loads(manifest.read_bytes())["corrections"]
+            if not isinstance(records, list):
+                raise ValueError("expected a list of corrections")
+            for record in records:
+                identifier = record["id"]
+                if not isinstance(identifier, str) or not ID.fullmatch(identifier):
+                    raise ValueError("invalid correction ID")
+                yield identifier
+        except (ValueError, KeyError, TypeError) as error:
+            raise ValueError(f"invalid approval history: {manifest}") from error
 
 
 def new(root: Path, kind: str, old: str | None, new_text: str | None,
@@ -157,43 +150,25 @@ def new(root: Path, kind: str, old: str | None, new_text: str | None,
         raise ValueError("--old is required only for delete and replace")
     if (kind in {"add", "replace"}) != (new_text is not None):
         raise ValueError("--new is required only for add and replace")
+    contents = "".join("{" + arg + "}" for arg in (old, new_text) if arg is not None)
+
+    def snippet(identifier: str) -> str:
+        return "\\kicho" + kind + "{" + identifier + "}" + contents
+
+    preview = snippet("r0001")
+    parsed = corrections(preview)
+    if len(parsed) != 1 or parsed[0].end != len(preview):
+        raise ValueError("correction text must have balanced literal LaTeX arguments")
     reserved = set()
     for path in sources(root, build_dir=build_dir):
         text = path.read_text(encoding="utf-8")
-        reserved.update(re.findall(r"r-[0-9a-f]{12}\b", visible_source(text, include_comments=True)))
-    identifier = "r-" + secrets.token_hex(6)
-    while identifier in reserved:
-        identifier = "r-" + secrets.token_hex(6)
-    arguments = [identifier]
-    if old is not None:
-        arguments.append(old)
-    if new_text is not None:
-        arguments.append(new_text)
-    snippet = "\\kicho" + kind + "".join("{" + arg + "}" for arg in arguments)
-    parsed = corrections(snippet)
-    if len(parsed) != 1 or parsed[0].end != len(snippet):
-        raise ValueError("correction text must have balanced literal LaTeX arguments")
-    print(snippet)
+        reserved.update(RESERVED_ID.findall(visible_source(text, include_comments=True)))
+    reserved.update(historical_ids(root))
+    print(snippet(next(issue_ids(root, "r", reserved))))
 
 
 def sha256(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
-
-
-def atomic_write(path: Path, data: bytes, mode: int) -> None:
-    descriptor, temporary = tempfile.mkstemp(prefix=".kicho-proofread-", dir=path.parent)
-    try:
-        with os.fdopen(descriptor, "wb") as output:
-            output.write(data)
-            output.flush()
-            os.fsync(output.fileno())
-            os.fchmod(output.fileno(), mode)
-        if path.is_symlink():
-            raise ValueError(f"source became a symbolic link: {path}")
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
 
 
 def approve(root: Path, identifiers: list[str], all_ids: bool, author: str,
@@ -202,10 +177,16 @@ def approve(root: Path, identifiers: list[str], all_ids: bool, author: str,
         raise ValueError("--author must be nonempty")
     if bool(identifiers) == all_ids:
         raise ValueError("approve requires either IDs or --all")
-    if len(set(identifiers)) != len(identifiers):
-        raise ValueError("duplicate requested approval ID")
     scanned = scan(root, build_dir=build_dir)
     available = {entry.id for _, _, _, entries in scanned for entry in entries}
+    known = available.copy()
+    if any(re.fullmatch(SHORT_NUMBER, value) for value in identifiers):
+        known.update(historical_ids(root))
+        for _, _, text, _ in scanned:
+            known.update(RESERVED_ID.findall(visible_source(text, include_comments=True)))
+    identifiers = [pasted_id("r", value, known) for value in identifiers]
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError("duplicate requested approval ID")
     selected = available if all_ids else set(identifiers)
     unknown = selected - available
     if unknown:
@@ -287,7 +268,10 @@ def main(argv=None) -> int:
         command = sub.add_parser(action)
         command.add_argument("--root", type=Path, default=Path.cwd())
         command.add_argument("--build-dir", help=argparse.SUPPRESS)
-        if action == "new":
+        if action == "install":
+            command.add_argument("--upgrade", action="store_true",
+                                 help="update an unmodified older package")
+        elif action == "new":
             command.add_argument("--kind", choices=["add", "delete", "replace"], required=True)
             command.add_argument("--old")
             command.add_argument("--new")
@@ -299,7 +283,7 @@ def main(argv=None) -> int:
     try:
         root = safe_root(args.root)
         if args.action == "install":
-            install(root)
+            install_style(root, "r", args.upgrade)
         elif args.action == "new":
             new(root, args.kind, args.old, args.new, args.build_dir)
         elif args.action == "approve":

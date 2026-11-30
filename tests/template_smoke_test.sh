@@ -101,7 +101,7 @@ add_export_fixture "$japanese_project"
 printf '\n\\usepackage{paragraphids}\n' >> "$japanese_project/preamble/packages.tex"
 cat >> "$japanese_project/sections/introduction.tex" <<'TEX'
 
-\paraid{p-222222222222}
+\paraid{p0001}
 \paranote{2}{この説明の短縮を検討してください。}
 この段落で投稿用コピーの生成を確認する。
 TEX

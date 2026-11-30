@@ -1,5 +1,6 @@
 \NeedsTeXFormat{LaTeX2e}[2020/10/01]
-\ProvidesPackage{paragraphids}[2026/09/15 v0.4 Stable paragraph review identifiers]
+\ProvidesPackage{paragraphids}[2026/11/25 v0.5 Stable paragraph review identifiers]
+% Kicho: compact review IDs
 
 % Display is independent of showkeys. Default: show.
 \newif\ifparagraphids@show
@@ -51,19 +52,23 @@
 \ExplSyntaxOn
 \prop_new:N \g_paragraphids_seen_prop
 \msg_new:nnn {paragraphids}{invalid-id}
-  {Invalid~paragraph~ID~'#1'.~Use~p-~followed~by~12~lowercase~hex~digits.}
+  {Invalid~paragraph~ID~'#1'.~Use~p~and~at~least~4~digits~(e.g.,~p0001)~
+   or~a~legacy~p-~ID~with~12~lowercase~hex~digits.}
 \msg_new:nnn {paragraphids}{duplicate-id}
   {Duplicate~paragraph~ID~'#1'.~Each~paragraph~needs~its~own~permanent~ID.}
 \NewDocumentCommand \paraid {m}
   {
-    \regex_match:nnTF {\A p\-[0-9a-f]{12}\Z} {#1}
+    \regex_match:nnTF {\A p ( [0-9]{4,} | \-[0-9a-f]{12} ) \Z} {#1}
       {
         \prop_if_in:NnTF \g_paragraphids_seen_prop {#1}
           {\msg_error:nnn {paragraphids}{duplicate-id}{#1}}
           {
             \prop_gput:Nnn \g_paragraphids_seen_prop {#1} {seen}
             \ifparagraphids@show
-              \paragraphids@print{#1}
+              % A number alone is selectable as a word even in a narrow margin.
+              \tl_if_in:nnTF {#1} {-}
+                {\paragraphids@print{#1}}
+                {\paragraphids@print{\str_tail:n {#1}}}
             \fi
           }
       }

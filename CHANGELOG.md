@@ -33,6 +33,9 @@ All notable user-visible changes to Kicho are documented in this file.
 
 ### Changed
 
+- Issue paragraph and correction IDs such as `p0001` and `r0001`. Paste the
+  digits selected in the PDF to find a paragraph or approve a correction.
+  Existing twelve-digit IDs still work, including pasting their full suffix.
 - Separate ordered source traversal, project paths, TeX log diagnostics, arXiv
   packaging, and provenance from individual command implementations
 - Reuse one deduplicated dependency collector for copying and freshness checks

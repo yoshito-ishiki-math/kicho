@@ -2,12 +2,12 @@
 
 Kichoが `paragraphids.sty` と補助ツールを管理・配布します。skillsは利用規則とKichoへの案内を持ち、パッケージや実装コードを配布しません。
 
-段落IDはshowkeysから独立して表示を切り替えられます。既存のv0.4パッケージとID形式をそのまま引き継ぎます。
+段落IDはshowkeysから独立して表示を切り替えられます。原稿の `p0001` はPDFの左余白に `0001` と表示されます。数字をダブルクリックしてコピーし、そのまま段落を検索できます。
 
 ```tex
 \usepackage{paragraphids} % 表示。通常の非表示は [hide]
 ...
-\paraid{p-a7f3c921e40b}
+\paraid{p0001}
 Paragraph text.
 ```
 
@@ -20,7 +20,7 @@ IDは段落冒頭の独立した一行に置き、本文との間に空行を入
 ```tex
 % \usepackage{paragraphids}
 ...
-% \paraid{p-a7f3c921e40b}
+% \paraid{p0001}
 Paragraph text.
 ```
 
@@ -33,18 +33,23 @@ showkeysを使用していれば、その読み込みもコメントアウトし
 
 `kicho paraids install --root <main-tex-directory>` でパッケージをコピーします。
 `init` や通常の原稿編集で、自動的にパッケージを更新したりIDを挿入したりすることはありません。
-既存の異なる版は上書きせず停止します。v0.1からの更新では `[auto]` を外し、
+配布時のままのv0.4は、原稿のディレクトリで `kicho paraids install --upgrade` を実行すると更新できます。
+独自に変更した版は手元の変更と照合して更新してください。v0.1からの更新では `[auto]` を外し、
 showkeysの有無に頼っていた表示設定を明示的な `[hide]` などへ変更します。
 
 ```sh
 kicho paraids new --root /path/to/paper --count 3
-kicho paraids find p-a7f3c921e40b --root /path/to/paper
+kicho paraids find 0001 --root /path/to/paper
 kicho paraids check --root /path/to/paper
 ```
 
 `kicho help paraids` で使用方法を確認できます。Python 3.9以上を使い、追加ライブラリは不要です。
 発行・検索・検査は原稿を書き換えません。インストール先には原稿ごとのコピーを置くため、既存原稿の版は維持されます。
-IDはp-とランダムな16進12桁。生成時に検索範囲内の既存IDとの重複を避けます。
+IDは `p0001` から発行し、`p9999` の次は `p10000` です。段落の並びを変えてもIDは維持します。
+発行済みの番号を原稿ディレクトリの `.kicho-review-ids` に記録するので、このファイルも原稿と一緒に保存してください。
+検索では先頭のゼロも含めて指定します。数字が別の旧IDの一部と重なったときは `p0001` のように `p` を付けます。
+旧形式の `p-a7f3c921e40b` も引き続き使えます。ハイフンの後ろ12桁をコピーした場合も、
+`kicho paraids find a7f3c921e40b` で検索できます。古いスタイルを使っている原稿では、更新するまで旧形式を発行します。
 走査対象はUTF-8の明示的なタグです。新ID発行ではコメント内のIDも予約済みとして扱います。
 検索・検査では `--include-comments` を指定するとコメント内も対象にできます。
 削除済みの履歴は走査しないため、廃止IDを再利用しないための記録は残します。TeXの条件分岐やマクロ展開は評価しません。
@@ -70,7 +75,7 @@ LaTeX 2020-10-01以降とmarginnoteを使用します。位置確定には2回�
 ## 赤字の指摘注記（v0.4）
 
 ```tex
-\paraid{p-a7f3c921e40b}
+\paraid{p0001}
 \paranote{1}{この段落は前の説明と重複しています。短縮を検討してください。}
 Paragraph text.
 ```

@@ -37,7 +37,7 @@ Future functionality should normally be introduced as additional subcommands.
 Track author-facing corrections as literal LaTeX commands. Requires Python 3.9+.
 
 ```bash
-kicho proofread install [--root DIRECTORY]
+kicho proofread install [--upgrade] [--root DIRECTORY]
 kicho proofread new --kind add --new 'New text' [--root DIRECTORY]
 kicho proofread new --kind delete --old 'Old text' [--root DIRECTORY]
 kicho proofread new --kind replace --old 'Old text' --new 'New text' [--root DIRECTORY]
@@ -47,11 +47,12 @@ kicho proofread approve ID [ID ...] --author NAME [--root DIRECTORY]
 kicho proofread approve --all --author NAME [--root DIRECTORY]
 ```
 
-The root defaults to the current directory. `install` copies `kichoproof.sty`
-without modifying a manuscript or overwriting a different local package. Add
+The root defaults to the current directory. `install` copies `kichoproof.sty`.
+Use `install --upgrade` to update an unmodified bundled v0.1 copy. Add
 `\usepackage{kichoproof}` to the preamble explicitly. `new` prints a snippet;
-it does not insert it. IDs use `r-` and twelve random lowercase hexadecimal
-digits. Supported commands are `\kichoadd{ID}{new}`,
+it does not insert it. New correction IDs are single words such as `r0001`.
+Paragraphs and corrections share the [issuing rules](#review-id-format).
+Supported commands are `\kichoadd{ID}{new}`,
 `\kichodelete{ID}{old}`, and `\kichoreplace{ID}{old}{new}`.
 Pending corrections show red text and IDs in the PDF, with deletion and
 replacement distinguished explicitly. Plain text, nested groups, paragraphs,
@@ -65,8 +66,8 @@ and common verbatim/listing environments are ignored. Scans exclude archives,
 build outputs, submission directories, and manifest-identified Kicho exports;
 the build exclusion honors `kicho.conf`, `KICHO_BUILD_DIR`, and global
 `--build-dir` in the same precedence as other project commands.
-Use a root containing only the current draft. Commented IDs remain reserved by
-`new`. All commands reject unsafe source paths and symbolic-link roots.
+Use a root containing only the current draft. `new` reserves IDs in comments
+and approval manifests as well. All commands reject unsafe source paths and symbolic-link roots.
 
 `approve` is the explicit record of author approval, attributed to `--author`;
 Kicho does not authenticate this identity or infer approval from a successful
@@ -93,32 +94,57 @@ Manage stable paragraph identifiers through Kicho. Kicho distributes
 `paragraphids.sty`; writing skills only describe its use.
 
 ```bash
-kicho paraids install --root PATH
+kicho paraids install [--upgrade] --root PATH
 kicho paraids new --root PATH --count 3
-kicho paraids find p-a7f3c921e40b --root PATH
+kicho paraids find p0003 --root PATH
 kicho paraids check --root PATH
 ```
 
 The root defaults to the current directory. `install` copies the bundled
 package to an existing manuscript directory without editing any TeX source.
-It succeeds without changes for an identical copy and refuses a different
-existing copy or a symbolic-link destination. Review customizations before
-deliberately replacing an older copy. Existing projects are never upgraded
-automatically, and `init` does not insert paragraph tags.
+It succeeds without changes for an identical copy. Use `install --upgrade` to
+replace an unmodified bundled v0.4 copy. Both installers preserve customized
+packages and refuse symbolic-link destinations. `init` does not insert tags.
 
 `new`, `find`, and `check` retain the existing helper's literal UTF-8 scanning
 and do not edit sources. `new` reserves commented IDs. `find` and `check` accept
 `--include-comments`. Directory scans exclude archives, submission/submissions,
 build outputs, and Kicho export directories identified by their manifest. An
 explicit file or export root can still be searched. Scope other historical
-versions explicitly. IDs use `p-` followed by twelve random lowercase
-hexadecimal digits.
+versions explicitly. New paragraph IDs are single words such as `p0001`.
 The package retains the independent show/hide switch, physical-left placement,
 and red `\paranote` annotations. See [paragraph-ID usage](docs/paragraphids.md).
 
 The command requires Python 3.9 or later with only its standard library.
 Invalid arguments and operational failures are nonzero; `find` also returns
 nonzero when the ID is absent, and `check` when IDs are invalid or duplicated.
+
+#### Review ID format
+
+The source and CLI use the complete ID. The PDF prints just the digits in the
+paragraph margin, and includes the `r` in a red correction label. Double-click
+the digits in either place and paste them into `paraids find` or `proofread
+approve`. For example, `paraids find 0001` looks up `p0001`. Keep the leading
+zeros. If the digits could also have been selected inside an older ID, use the
+complete prefixed ID to identify the intended mark.
+Each manuscript numbers paragraphs (`p0001`) and corrections (`r0001`)
+independently. Four decimal digits expand to five after 9999. Numbers belong
+to the issued tag even when text moves.
+
+`new` records the highest issued number for each batch in the manuscript's
+`.kicho-review-ids` text file. When given a section file, `paraids new` shares
+the enclosing manuscript's package, source scan and sequence. For a standalone
+file it reserves beside the file. A reservation takes effect
+before the snippet is printed, including when several commands run at once.
+The next number follows both the reservations and the IDs found in scope.
+Keep this file with the working manuscript. `archive` saves it in the source
+snapshot. Both submission modes omit it.
+
+Existing `p-` and `r-` IDs with twelve lowercase hexadecimal digits remain
+valid alongside short IDs. For these older IDs, both commands also accept the
+entire twelve-character suffix copied after the hyphen. A manuscript with an
+older local style continues to receive long IDs until its style is updated.
+A read-only manuscript can also issue long IDs without writing a reservation.
 
 Both submission modes use the same Python helper on the temporary submission
 copy. They comment out literal paragraph-ID and note commands, their package

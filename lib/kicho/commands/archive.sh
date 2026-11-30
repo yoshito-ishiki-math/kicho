@@ -64,6 +64,13 @@ kicho_archive_copy_source() {
     kicho_copy_if_exists figures "$destination" || return 1
     kicho_copy_if_exists bib "$destination" || return 1
     kicho_copy_if_exists .latexmkrc "$destination" || return 1
+    if [[ -e .kicho-review-ids || -L .kicho-review-ids ]]; then
+        if [[ ! -f .kicho-review-ids || -L .kicho-review-ids ]]; then
+            kicho_error "expected a regular file for .kicho-review-ids."
+            return 1
+        fi
+        cp .kicho-review-ids "$destination/" || return 1
+    fi
     kicho_project_write_config "$destination" "$KICHO_MAIN" "$KICHO_BUILD_DIR" || return 1
 }
 

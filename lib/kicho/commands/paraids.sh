@@ -8,14 +8,17 @@ kicho_command_paraids_summary() {
 kicho_command_paraids_usage() {
     cat <<'USAGE'
 Usage:
-    kicho paraids install [--root DIRECTORY]
+    kicho paraids install [--upgrade] [--root DIRECTORY]
     kicho paraids new [--root PATH] [--count N]
     kicho paraids find ID [--root PATH] [--include-comments]
     kicho paraids check [--root PATH] [--include-comments]
 
 The root defaults to the current directory. Requires Python 3.9 or later.
-Installation never overwrites a different package or edits manuscript text.
-New-ID generation reserves commented IDs. Scope searches to the active draft.
+Use p0001 or paste just 0001 from the PDF. For legacy p- IDs, find also accepts
+the entire 12-digit suffix. An older local style still gets legacy IDs.
+install --upgrade updates the unmodified bundled v0.4 style.
+new reserves issued numbers in .kicho-review-ids and skips commented IDs.
+Scope searches to the active draft.
 Submission commands disable the marks in their staging copy automatically.
 USAGE
 }

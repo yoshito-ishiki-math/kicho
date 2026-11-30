@@ -547,6 +547,13 @@ approval to `lib/kicho/proofread.py`, using Python's standard library. IDs are
 independent of paragraph IDs: they identify a correction that disappears from
 the active source after approval.
 
+The two commands share ID allocation in `lib/kicho/review_ids.py`. Each batch
+appends its highest number to `.kicho-review-ids` under an exclusive file lock.
+The allocator flushes the reservation before returning any IDs. Approval
+manifests also reserve numbers from corrections entered directly in TeX. The
+local style declares support for compact IDs so older packages can still
+receive compatible snippets.
+
 Approval is a source transformation rather than a display switch. A literal
 balanced-argument scanner ignores comments and known literal environments and
 rejects malformed, nested, or duplicate corrections before changing sources.

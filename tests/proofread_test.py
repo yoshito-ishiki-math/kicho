@@ -6,7 +6,6 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -87,25 +86,48 @@ Before \kichoreplace{r-111111111111}{old wording}{new wording} after.
         self.assertEqual(source.read_bytes(), b"UNCHANGED MANUSCRIPT\r\n")
 
     def test_new_prints_snippets_without_editing_and_reserves_commented_ids(self):
-        self.write("main.tex", "% \\kichoadd{r-111111111111}{historical}\n"
-                   "\\kichoadd{r-222222222222}{pending}\n")
+        self.write("main.tex", "% \\kichoadd{r0008}{historical}\n"
+                   "\\kichoadd{r0007}{pending}\n\\kichoadd{r-222222222222}{older draft}\n")
         before = self.snapshot()
-        proofread = importlib.import_module("proofread")
-        with patch.object(proofread.secrets, "token_hex", side_effect=["111111111111", "222222222222", "333333333333"]):
-            output = io.StringIO()
-            with contextlib.redirect_stdout(output):
-                self.assertEqual(proofread.main(["new", "--kind", "replace", "--old", "古い {語}",
-                                                 "--new", "新しい $x^2$", "--root", str(self.root)]), 0)
-        self.assertEqual(output.getvalue().strip(),
-                         r"\kichoreplace{r-333333333333}{古い {語}}{新しい $x^2$}")
-        self.assertEqual(before, self.snapshot())
-        for kind, option, text, macro in (("add", "--new", "new", "kichoadd"),
-                                          ("delete", "--old", "old", "kichodelete")):
+        result = self.succeeds("proofread", "new", "--kind", "replace", "--old", "古い {語}", "--new", "新しい $x^2$")
+        self.assertEqual(result.stdout.strip(), r"\kichoreplace{r0009}{古い {語}}{新しい $x^2$}")
+        self.assertEqual(before["main.tex"], (self.root / "main.tex").read_bytes())
+        for kind, option, text, macro, identifier in (("add", "--new", "new", "kichoadd", "r0010"),
+                                                      ("delete", "--old", "old", "kichodelete", "r0011")):
             result = self.succeeds("proofread", "new", "--kind", kind, option, text)
-            self.assertRegex(result.stdout.strip(), r"^\\" + macro + r"\{r-[0-9a-f]{12}\}\{" + text + r"\}$")
+            self.assertEqual(result.stdout.strip(), "\\" + macro + "{" + identifier + "}{" + text + "}")
+        before = self.snapshot()
         for args in (("new", "--kind", "replace", "--new", "only one side"),
                      ("new", "--kind", "add", "--new", "unclosed {")):
             self.assertNotEqual(self.cli("proofread", *args).returncode, 0)
+        self.assertEqual(before, self.snapshot())
+
+    def test_pasted_ids_select_exactly_one_correction_and_history_reserves_its_number(self):
+        self.write("main.tex", "\\kichoadd{r0042}{short}\n\\kichoadd{r-0123456789ab}{legacy}\n")
+        before = self.snapshot()
+        for ids in (("0123",), ("p0042",), ("r0042", "0042"), ("r-0123456789ab", "0123456789ab")):
+            self.assertNotEqual(self.cli("proofread", "approve", *ids, "--author", "Author").returncode, 0)
+            self.assertEqual(before, self.snapshot())
+        self.assertIn("r0042 add pending", self.succeeds("proofread", "list").stdout)
+        self.succeeds("proofread", "approve", "0123456789ab", "--author", "Author")
+        self.assertIn("r0042", self.succeeds("proofread", "check").stdout)
+        self.succeeds("proofread", "approve", "0042", "--author", "Author")
+        result = self.succeeds("proofread", "new", "--kind", "add", "--new", "next")
+        self.assertEqual(result.stdout.strip(), r"\kichoadd{r0043}{next}")
+        self.assertEqual(self.succeeds("paraids", "new").stdout.strip(), r"\paraid{p0001}")
+
+    def test_digits_copied_from_a_legacy_id_cannot_approve_another_correction(self):
+        self.write("main.tex", "\\kichoadd{r0042}{short}\n\\kichoadd{r-ab0042cdfabc}{legacy}\n")
+        for stage in ("pending", "archived"):
+            with self.subTest(stage=stage):
+                before = self.snapshot()
+                result = self.cli("proofread", "approve", "0042", "--author", "Author")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ambiguous", result.stderr)
+                self.assertEqual(before, self.snapshot())
+                if stage == "pending":
+                    self.succeeds("proofread", "approve", "r-ab0042cdfabc", "--author", "Author")
+        self.succeeds("proofread", "approve", "r0042", "--author", "Author")
 
     def test_list_check_ignore_examples_and_history_without_mutating_sources(self):
         self.write("main.tex", r"""% \kichoadd{r-111111111111}{comment}

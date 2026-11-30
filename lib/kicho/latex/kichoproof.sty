@@ -1,5 +1,6 @@
 \NeedsTeXFormat{LaTeX2e}[2020/10/01]
-\ProvidesPackage{kichoproof}[2026/11/02 v0.1 Author-approved proofreading]
+\ProvidesPackage{kichoproof}[2026/11/25 v0.2 Author-approved proofreading]
+% Kicho: compact review IDs
 \DeclareOption*{\PackageError{kichoproof}{Unknown option `\CurrentOption'}
   {Pending corrections cannot be hidden. Use kicho proofread approve.}}
 \ProcessOptions\relax
@@ -9,7 +10,8 @@
 \ExplSyntaxOn
 \bool_new:N \l_kichoproof_inside_bool
 \msg_new:nnn {kichoproof}{invalid-id}
-  {Invalid~correction~ID~'#1'.~Use~r-~followed~by~12~lowercase~hex~digits.}
+  {Invalid~correction~ID~'#1'.~Use~r~and~at~least~4~digits~(e.g.,~r0001)~
+   or~a~legacy~r-~ID~with~12~lowercase~hex~digits.}
 \msg_new:nnn {kichoproof}{nested}
   {Nested~corrections~are~unsupported.~Approve~or~separate~the~outer~correction.}
 
@@ -22,7 +24,7 @@
     % Source-ID uniqueness belongs to `kicho proofread check`: LaTeX may
     % legitimately typeset the same title/caption several times while measuring
     % boxes, constructing running heads, or reading the table of contents.
-    \regex_match:nnF {\A r\-[0-9a-f]{12}\Z} {#1}
+    \regex_match:nnF {\A r ( [0-9]{4,} | \-[0-9a-f]{12} ) \Z} {#1}
       {\msg_error:nnn {kichoproof}{invalid-id}{#1}}
     \color{red}
   }

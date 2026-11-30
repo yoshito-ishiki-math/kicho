@@ -256,7 +256,7 @@ PDFでは修正箇所がID付きの赤字になります。著者の承認を得
 `list` に表示されたIDを指定して赤字を解除し、PDFを再ビルドします。
 
 ```bash
-kicho proofread approve r-0123456789ab --author '著者名' --root MyPaper
+kicho proofread approve r0001 --author '著者名' --root MyPaper
 cd MyPaper
 kicho build
 ```

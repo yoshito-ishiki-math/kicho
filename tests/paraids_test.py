@@ -1,14 +1,12 @@
 """One offline suite for package ownership, ID handling, and submission cleanup."""
-import contextlib
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
-import io
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,7 +65,8 @@ First paragraph.
 
     def test_install_generation_and_search_do_not_rewrite_sources(self):
         source = self.root / "main.tex"
-        source.write_text("% \\paraid{p-111111111111}\n\\paraid{p-222222222222}\nText.\n")
+        source.write_text("% \\paraid{p-111111111111}\n\\paraid{p-222222222222}\n"
+                          "% \\paraid{p0008}\n\\paraid{p0002}\nText.\n")
         before = source.read_bytes()
         result = self.cli("paraids", "install", str(self.root))
         self.assertNotEqual(result.returncode, 0)
@@ -77,22 +76,53 @@ First paragraph.
             self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "paragraphids.sty").read_bytes(),
                          (ROOT / "lib/kicho/latex/paragraphids.sty").read_bytes())
-        with patch.object(paraids.secrets, "token_hex", side_effect=["111111111111", "222222222222", "333333333333"]):
-            stream = io.StringIO()
-            with contextlib.redirect_stdout(stream):
-                self.assertEqual(paraids.main(["new", "--root", str(self.root)]), 0)
-            self.assertEqual(stream.getvalue().strip(), r"\paraid{p-333333333333}")
+        result = self.cli("paraids", "new", "--count", "2")
+        self.assertEqual(result.stdout.splitlines(), [r"\paraid{p0009}", r"\paraid{p0010}"])
+        self.assertEqual(self.cli("paraids", "new", "--root", str(source)).stdout.strip(),
+                         r"\paraid{p0011}")
         self.assertEqual(self.cli("paraids", "check").returncode, 0)
+        self.assertEqual(self.cli("paraids", "find", "p0002").returncode, 0)
+        self.assertIn("p0002", self.cli("paraids", "find", "0002").stdout)
+        self.assertEqual(self.cli("paraids", "find", "222222222222").returncode, 0)
         self.assertEqual(self.cli("paraids", "find", "p-111111111111").returncode, 1)
         self.assertEqual(self.cli("paraids", "find", "p-111111111111", "--include-comments").returncode, 0)
         self.assertEqual(source.read_bytes(), before)
         (self.root / "paragraphids.sty").write_text("local customization")
         self.assertNotEqual(self.cli("paraids", "install").returncode, 0)
+        self.assertNotEqual(self.cli("paraids", "install", "--upgrade").returncode, 0)
+        self.assertRegex(self.cli("paraids", "new").stdout.strip(), r"^\\paraid\{p-[0-9a-f]{12}\}$")
         self.assertEqual((self.root / "paragraphids.sty").read_text(), "local customization")
         (self.root / "paragraphids.sty").unlink()
         (self.root / "paragraphids.sty").symlink_to(source)
         self.assertNotEqual(self.cli("paraids", "install").returncode, 0)
         self.assertEqual(source.read_bytes(), before)
+
+    def test_parallel_issues_cross_four_digit_boundary_before_pasting(self):
+        (self.root / "main.tex").write_text("\\paraid{p9998}\n")
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            issued = list(pool.map(lambda _: self.cli("paraids", "new"), range(4)))
+        self.assertCountEqual([r.stdout.strip() for r in issued],
+                              [r"\paraid{p9999}", r"\paraid{p10000}", r"\paraid{p10001}", r"\paraid{p10002}"])
+        for result in issued:
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_reservations_refuse_a_symlink(self):
+        target = self.root / "untouched"
+        target.write_text("p0010\n")
+        (self.root / ".kicho-review-ids").symlink_to(target)
+        self.assertNotEqual(self.cli("paraids", "new").returncode, 0)
+        self.assertEqual(target.read_text(), "p0010\n")
+
+    def test_section_file_shares_the_enclosing_manuscript_sequence(self):
+        self.project()
+        section = self.root / "sections/one.tex"
+        section.parent.mkdir()
+        section.write_text("\\paraid{p0001}\n")
+        (self.root / "body.tex").write_text("% \\paraid{p0005}\n")
+        result = self.cli("paraids", "new", "--root", str(section))
+        self.assertEqual(result.stdout.strip(), r"\paraid{p0006}")
+        self.assertEqual(self.cli("paraids", "new").stdout.strip(), r"\paraid{p0007}")
+        self.assertFalse((section.parent / ".kicho-review-ids").exists())
 
     def test_literal_examples_and_duplicate_checks(self):
         source = self.root / "main.tex"
@@ -159,18 +189,21 @@ First paragraph.
 
     def test_both_submissions_clean_all_sources_and_archive_keeps_marks(self):
         self.project()
+        self.assertEqual(self.cli("paraids", "new").returncode, 0)
         original = self.snapshot()
         result = self.cli("archive")
         self.assertEqual(result.returncode, 0, result.stderr)
         archive = next((self.root / "archives").glob("*/source"))
         self.assertEqual((archive / "paragraphids.sty").read_bytes(), (self.root / "paragraphids.sty").read_bytes())
         self.assertEqual((archive / "main.tex").read_bytes(), (self.root / "main.tex").read_bytes())
+        self.assertEqual((archive / ".kicho-review-ids").read_bytes(), (self.root / ".kicho-review-ids").read_bytes())
         self.assertEqual(self.cli("paraids", "check").returncode, 0)
         self.assertEqual(self.cli("paraids", "check", "--root", str(archive)).returncode, 0)
         result = self.cli("submit", "--arxiv", "--output", "arxiv-export")
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.root / "arxiv-export/arxiv-source.zip") as archive:
             self.assertNotIn("paragraphids.sty", archive.namelist())
+            self.assertNotIn(".kicho-review-ids", archive.namelist())
             for name in ("main.tex", "body.tex", "custom.sty"):
                 self.assertEqual(list(paraids.editorial_spans(archive.read(name).decode())), [])
             self.assertIn("Body text.", archive.read("body.tex").decode())
@@ -179,6 +212,7 @@ First paragraph.
         exported = self.root / "standard-export"
         self.assertEqual((exported / "main.pdf").read_bytes(), b"CLEAN-REBUILT-PDF")
         self.assertFalse((exported / "paragraphids.sty").exists())
+        self.assertFalse((exported / ".kicho-review-ids").exists())
         self.assertFalse((exported / "build").exists())
         self.assertEqual(self.cli("paraids", "check", "--include-comments").returncode, 0)
         for name, value in original.items():

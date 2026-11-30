@@ -8,7 +8,7 @@ kicho_command_proofread_summary() {
 kicho_command_proofread_usage() {
     cat <<'USAGE'
 Usage:
-    kicho proofread install [--root DIRECTORY]
+    kicho proofread install [--upgrade] [--root DIRECTORY]
     kicho proofread new --kind add --new TEXT [--root DIRECTORY]
     kicho proofread new --kind delete --old TEXT [--root DIRECTORY]
     kicho proofread new --kind replace --old TEXT --new TEXT [--root DIRECTORY]
@@ -18,7 +18,11 @@ Usage:
     kicho proofread approve --all --author NAME [--root DIRECTORY]
 
 Requires Python 3.9+. Add \usepackage{kichoproof} after installation.
-new prints a snippet to insert into your source. Pending corrections stay red.
+new prints a snippet with an ID such as r0001. approve accepts r0001 or the
+digits 0001 copied from the PDF. Keep .kicho-review-ids with the manuscript.
+An older local style still gets legacy IDs. Use install --upgrade to update
+the unmodified bundled v0.1 style. For legacy r- IDs,
+approve also accepts the entire 12-digit suffix. Pending corrections stay red.
 approve replaces selected marks with accepted text and preserves originals and
 an approval manifest in archives/proofread/. Rebuild the PDF after approval.
 USAGE

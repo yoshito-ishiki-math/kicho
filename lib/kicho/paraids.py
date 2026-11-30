@@ -6,11 +6,13 @@ import argparse
 import json
 import os
 import re
-import secrets
 import sys
 from pathlib import Path
 
-ID = re.compile(r"p-[0-9a-f]{12}\Z")
+sys.dont_write_bytecode = True
+from review_ids import ID_SUFFIX, RESERVATIONS, install_style, issue_ids, pasted_id, safe_root
+
+ID = re.compile("p" + ID_SUFFIX)
 LITERAL = {"verbatim", "verbatim*", "Verbatim", "Verbatim*", "BVerbatim", "LVerbatim", "lstlisting", "minted", "comment"}
 SKIP = {".git", "build", "dist", "output", "archives", "submission", "submissions",
         ".venv", ".uv-cache", "__pycache__"}
@@ -99,22 +101,23 @@ def occurrences(root: Path, include_comments: bool = False):
                 yield match[1], path, text.count("\n", 0, token.start()) + 1
 
 
-def install(root: Path) -> None:
-    if not root.is_dir():
-        raise ValueError("install requires an existing manuscript directory")
-    source = Path(__file__).resolve().parent / "latex" / "paragraphids.sty"
-    target = root / source.name
-    data = source.read_bytes()
-    if target.is_symlink():
-        raise ValueError("refusing a symlink package destination")
-    if target.exists():
-        if target.is_file() and target.read_bytes() == data:
-            print(f"Already current: {target}")
-            return
-        raise ValueError("existing package differs; inspect and preserve local changes before updating")
-    with target.open("xb") as output:
-        output.write(data)
-    print(f"Installed: {target}")
+def issuance_scope(root: Path) -> Path:
+    if root.is_symlink():
+        raise ValueError(f"refusing symbolic-link root: {root}")
+    if root.is_dir():
+        return safe_root(root)
+    # A section file in a manuscript shares its style and number sequence.
+    directory = safe_root(root.parent)
+    for parent in (directory, *directory.parents):
+        if parent == Path.home() or parent == parent.parent:
+            break
+        if ((parent / "paragraphids.sty").is_file() or (parent != directory and (parent / RESERVATIONS).is_file())
+                or (parent / "kicho.conf").is_file()
+                or ((parent / ".latexmkrc").is_file() and (parent / "main.tex").is_file())):
+            return parent
+        if (parent / ".git").exists():
+            break
+    return root
 
 
 def skip_space(text: str, position: int) -> int:
@@ -276,15 +279,17 @@ def prepare_release(root: Path) -> bool:
     from proofread import ensure_approved
     ensure_approved(root)
     changes = []
-    packages = []
+    remove = []
     review = False
     for path in sorted(root.rglob("*")):
-        if path.suffix not in {".tex", ".sty", ".cls", ".ltx"}:
+        if path.suffix not in {".tex", ".sty", ".cls", ".ltx"} and path.name != RESERVATIONS:
             continue
         if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
             raise ValueError(f"refusing a symlink release source: {path}")
-        if path.name in {"paragraphids.sty", "showkeys.sty", "kichoproof.sty"}:
-            packages.append(path)
+        if path.name in {"paragraphids.sty", "showkeys.sty", "kichoproof.sty", RESERVATIONS}:
+            if not path.is_file():
+                raise ValueError(f"expected a regular release file: {path}")
+            remove.append(path)
             continue
         raw = path.read_bytes()
         if not re.search(rb"paragraphid|paragraphnote|ParagraphIDs|\\paraid|\\paranote|showkeys|kichoproof", raw):
@@ -300,7 +305,7 @@ def prepare_release(root: Path) -> bool:
     # Validate every file before changing even the staging copy.
     for path, data in changes:
         path.write_bytes(data)
-    for path in packages:
+    for path in remove:
         path.unlink()
     return review
 
@@ -310,12 +315,16 @@ def main(argv=None):
     parser.add_argument("action", choices=["install", "new", "check", "find", "prepare-release"])
     parser.add_argument("identifier", nargs="?")
     parser.add_argument("--root", type=Path)
+    parser.add_argument("--upgrade", action="store_true",
+                        help="update an unmodified older package with install")
     parser.add_argument("--count", type=int, default=1)
     parser.add_argument("--include-comments", action="store_true",
                         help="include commented tags in find/check; new always reserves them")
     args = parser.parse_args(argv)
     if args.action != "find" and args.identifier:
         parser.error("only find accepts a positional ID; use --root for the manuscript path")
+    if args.upgrade and args.action != "install":
+        parser.error("--upgrade applies only to install")
     if args.action == "prepare-release" and args.root is None:
         parser.error("internal release preparation requires an explicit staging --root")
     if args.root is None:
@@ -323,7 +332,7 @@ def main(argv=None):
     if not args.root.exists():
         parser.error("--root does not exist")
     if args.action == "install":
-        install(args.root)
+        install_style(args.root, "p", args.upgrade)
         return 0
     if args.action == "prepare-release":
         print("review" if prepare_release(args.root) else "plain")
@@ -332,17 +341,16 @@ def main(argv=None):
         parser.error("find requires an ID")
     if args.count < 1:
         parser.error("--count must be positive")
-    rows = list(occurrences(args.root, args.action == "new" or args.include_comments))
     if args.action == "new":
-        used = {row[0] for row in rows}
-        for _ in range(args.count):
-            while (value := "p-" + secrets.token_hex(6)) in used:
-                pass
-            used.add(value)
+        scope = issuance_scope(args.root)
+        used = {row[0] for row in occurrences(scope, include_comments=True)}
+        for value in issue_ids(scope, "p", used, args.count):
             print("\\paraid{" + value + "}")
         return 0
+    rows = list(occurrences(args.root, args.include_comments))
     if args.action == "find":
-        found = [row for row in rows if row[0] == args.identifier]
+        identifier = pasted_id("p", args.identifier, {row[0] for row in rows})
+        found = [row for row in rows if row[0] == identifier]
         for value, path, line in found:
             print(f"{path}:{line}: {value}")
         return 0 if found else 1

@@ -40,12 +40,12 @@ class ProofreadSmoke(unittest.TestCase):
 
     def test_text_math_paragraphs_and_moving_arguments(self):
         result = self.compile(r"""\tableofcontents
-\section{A \kichoadd{r-000000000001}{revised} heading}
+\section{A \kichoadd{r0001}{revised} heading}
 Ordinary black text. \kichoadd{r-000000000002}{Added text with {nested} groups
 and inline math $x^2+1$.} Ordinary black text.
 
-\kichodelete{r-000000000003}{Obsolete text with $x=0$.}
-\kichoreplace{r-000000000004}{Old wording.}{New wording.}
+\kichodelete{r0003}{Obsolete text with $x=0$.}
+\kichoreplace{r10000}{Old wording.}{New wording.}
 
 \kichoadd{r-000000000005}{First added paragraph.
 
@@ -68,7 +68,7 @@ even when the caption requires more than one line in the final document.}}
 
     def test_japanese_text_and_display_math(self):
         result = self.compile(r"""\section{校正箇所の表示}
-通常の本文。\kichoadd{r-111111111111}{追加した日本語と数式 $d(x,y)$。}
+通常の本文。\kichoadd{r0001}{追加した日本語と数式 $d(x,y)$。}
 \kichodelete{r-222222222222}{削除する文章。}
 \kichoreplace{r-333333333333}{修正前の説明。}{修正後の説明。}
 \kichoadd{r-444444444444}{\[d(x,z)\leq d(x,y)+d(y,z).\]}
