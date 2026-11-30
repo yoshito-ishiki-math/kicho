@@ -38,7 +38,9 @@ jobs:
       - name: Install template dependencies
         run: |
           eval "$(/usr/libexec/path_helper)"
-          sudo tlmgr update --self
+          # Keep tlmgr and installed tools such as fmtutil on compatible versions.
+          # Updating only tlmgr can leave BasicTeX with an older fmtutil.
+          sudo tlmgr update --self --all
           sudo tlmgr install \
             latexmk \
             biber \
