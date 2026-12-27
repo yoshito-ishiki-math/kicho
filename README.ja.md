@@ -96,6 +96,9 @@ cd MyPaper
 ../bin/kicho archive
 ```
 
+PDFより新しい原稿や依存ファイルがある場合、警告を出して現状のPDFを保存します。
+判定結果と該当する入力ファイル名は `metadata/archive.json` で確認できます。
+
 arXivへのアップロード用ZIPを作成します。`--build`でPDF・文献出力・依存ファイルの記録を更新してからパッケージ化します。
 
 ```bash
@@ -103,6 +106,9 @@ arXivへのアップロード用ZIPを作成します。`--build`でPDF・文献
 ```
 
 文献を使用する原稿では、アップロード用ZIPに`.bib`ファイルを含めず、`main.bbl`を含めます。
+図やスタイルは、原稿の参照とTeXの依存ファイル記録（`.fls`）から選びます。
+`figures/` に置いただけのファイルは入りません。マクロでファイル名を指定する
+原稿では、`--build --verify` で依存ファイルの記録を更新し、ZIP単体で組版を確認してください。
 また、プロジェクト直下に、確認・再利用のための`arxiv-metadata.txt`の草稿を作成します。
 Kicho自身はアップロードを行いません。
 
@@ -205,6 +211,43 @@ submit
 
 ---
 
+## v0.4.0-alpha.1 の原稿操作
+
+Python 3.9 以上を使用し、原稿のルートで実行します。先行公開版のため、
+編集機能は原稿の作業用コピーで試してください。
+
+```bash
+kicho status --json
+kicho outline --theorems --json
+kicho context p0001 p0002 --before 1 --after 1 --definitions --references --json
+kicho refs thm:main --json
+kicho cites --json
+kicho macros --json
+kicho build --strict --summary --json
+kicho log --overfull --context 2
+```
+
+赤字提案は段落内で修正前の文字列が一意に決まる場合に挿入できます。
+組版には `kichoproof` を導入し、プリアンブルで読み込んでください。
+
+```bash
+printf '%s\n' '{"paragraph":"p0001","kind":"replace","old":"主張","new":"補題"}' |
+    kicho proofread propose --stdin --dry-run --json
+kicho batch --input changes.jsonl --dry-run --json
+```
+
+提案を挿入するには `--dry-run` を外し、一括処理では `--apply` に置き換えます。
+プレビューのIDは仮の値です。著者承認は別の操作です。本文を直接変更する場合は
+`context` が返す `sha256` を `edit replace ID --stdin --expect-sha256 HASH` に
+渡すと、読み取り後の変更を検出できます。原文と操作履歴は `archives/edits/` に残ります。
+
+`kicho index` で基準を記録すると、`kicho check --changed` で未変更ファイルの
+解析結果を再利用でき、`kicho diff --paragraphs` で段落ごとの差分を確認できます。
+`kicho concordance ../EnglishPaper --record` で日英の対応を記録し、次回は
+`--record` を外して変更を確認します。比較するのはIDと本文の変化で、翻訳の正確さは
+判定しません。`.kicho/` には原稿の内容が保存されるため、公開対象から外してください。
+投稿前には `kicho check --log` で全件を検査してください。
+
 ## 設計思想
 
 Kichoは、LaTeXテンプレートの提供にとどまらず、`latexmk`、LuaLaTeX、Biberなどの標準的なツールを活用して、再現可能で軽量な数学論文の執筆環境を提供することを目指しています。
@@ -226,6 +269,9 @@ build_dir = output
 優先されます。`kicho check --log --json` は TeX ログの未定義引用・参照も報告し、
 `kicho build --strict` はそれらが残る場合に失敗します。保存物の manifest には
 ファイルの SHA-256 と TeX 関連ツールのバージョンも記録します。
+実行ファイルに変更がなければ、取得済みのバージョンを最長24時間再利用します。
+毎回取得するには `KICHO_NO_CACHE=1` を指定します。保存先は `KICHO_CACHE_DIR` で
+プロジェクト外の絶対パスに変更できます。
 設定の優先順位・制約・記録形式は [SPEC.md](SPEC.md) にまとめています。
 
 ## ライセンス

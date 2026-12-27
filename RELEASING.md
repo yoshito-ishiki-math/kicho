@@ -6,6 +6,9 @@ minor release is receiving CI and real-project validation.
 The current stable version is `0.3.0`. It adds manuscript-wide review IDs,
 correction previews and verification of public arXiv source packages.
 
+The `0.4.0-alpha.1` prerelease adds machine-readable manuscript inspection,
+batch editing and an optional incremental index. Keep the stable release as Latest.
+
 ## Release Checklist
 
 1. Start from a clean `main` branch synchronized with the remote.

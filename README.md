@@ -100,7 +100,13 @@ Create a snapshot of the source, compiled PDF, and project metadata.
 ../bin/kicho archive
 ```
 
+If a known input is newer than the PDF, `archive` warns and keeps the current
+PDF. See `pdf_status` and `newer_input` in `metadata/archive.json`.
+
 Prepare an arXiv upload ZIP. `--build` refreshes the PDF, bibliography, and dependency record before packaging.
+Kicho selects local styles and figures from literal references and the TeX
+recorder (`.fls`). Files no longer enter the ZIP just by being in `figures/`.
+Use `--build --verify` for manuscripts that construct filenames with macros.
 
 ```bash
 ../bin/kicho submit --arxiv --build
@@ -221,6 +227,43 @@ marker-based splitting, safe flattening, and local submission packages.
 
 ---
 
+## Manuscript automation in v0.4.0-alpha.1
+
+Use Python 3.9+ and run these examples from a manuscript root. The new
+commands read literal LaTeX and accept `--json`. Start with a working copy.
+
+```bash
+kicho status --json
+kicho outline --theorems --json
+kicho context p0001 p0002 --before 1 --after 1 --definitions --references --json
+kicho refs thm:main --json
+kicho cites --json
+kicho macros --json
+kicho build --strict --summary --json
+kicho log --overfull --context 2
+```
+
+Preview a correction before inserting it. The old text must occur exactly
+once in the marked paragraph. Install and load `kichoproof` to typeset marks.
+
+```bash
+printf '%s\n' '{"paragraph":"p0001","kind":"replace","old":"claim","new":"lemma"}' |
+    kicho proofread propose --stdin --dry-run --json
+kicho batch --input changes.jsonl --dry-run --json
+```
+
+Remove `--dry-run` for a single proposal or use `--apply` for a batch.
+Neither action grants author approval. For direct edits, pass the `sha256`
+from `context` to `edit replace ID --stdin --expect-sha256 HASH`. Preview IDs
+are temporary. Originals and reasons are saved in `archives/edits/`.
+
+Run `kicho index` to record a comparison baseline, then `kicho check --changed`
+to reuse unchanged lexical scans and `kicho diff --paragraphs` to see revisions.
+`kicho concordance ../translation --record` records the current ID mapping.
+Omit `--record` to inspect later changes. Keep `.kicho/` private because it can
+contain source text. Use the full `kicho check --log` before submission.
+See [the command specification](SPEC.md#manuscript-tools-in-040-alpha1).
+
 ## Philosophy
 
 Kicho is not simply a LaTeX template.
@@ -243,8 +286,10 @@ build_dir = output
 Global `--main` / `--build-dir` options override environment settings and the
 project file. `kicho check --log --json` includes TeX-log diagnostics, and
 `kicho build --strict` fails on unresolved citations/references. Export
-manifests include file hashes and TeX tool versions. See [SPEC.md](SPEC.md) for
-precedence, safety rules, and the provenance schema.
+manifests include file hashes and TeX tool versions. Kicho reuses version
+probes for unchanged executables for up to 24 hours. Set `KICHO_NO_CACHE=1`
+to probe afresh or `KICHO_CACHE_DIR` to choose a cache outside the project.
+See [SPEC.md](SPEC.md) for precedence, safety rules, and the provenance schema.
 
 ## License
 

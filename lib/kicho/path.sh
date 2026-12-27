@@ -36,7 +36,8 @@ kicho_prepare_dependency_destination() {
     local destination="$1" relative="$2" root parent component current
     local components=()
     root="$(cd -- "$destination" && pwd -P)" || return 1
-    parent="$(dirname "$relative")"
+    parent="${relative%/*}"
+    [[ "$parent" != "$relative" ]] || parent=.
     IFS='/' read -r -a components <<< "$parent"
     current="$destination"
     for component in "${components[@]}"; do
@@ -51,7 +52,7 @@ kicho_prepare_dependency_destination() {
         kicho_error "export dependency destination is a symbolic link: '$relative'."
         return 1
     fi
-    mkdir -p "$destination/$parent" || return 1
+    [[ -d "$destination/$parent" ]] || mkdir -p "$destination/$parent" || return 1
     current="$(cd -- "$destination/$parent" && pwd -P)" || return 1
     kicho_path_is_within_root "$root" "$current"
 }

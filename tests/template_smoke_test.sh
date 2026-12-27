@@ -21,6 +21,9 @@ done
 
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/kicho-template-smoke.XXXXXX")" || exit 1
 trap 'rm -rf "$test_root"' EXIT HUP INT TERM
+# mktemp can preserve the extra slash after a trailing slash in TMPDIR.
+# Keep "//" out of TEXMFVAR, where it triggers recursive directory searches.
+test_root="$(cd -- "$test_root" && pwd -P)"
 
 add_export_fixture() {
     local project="$1"

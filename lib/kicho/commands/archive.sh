@@ -79,6 +79,17 @@ kicho_archive_copy_pdf() {
     pdf="$(kicho_project_output pdf)"
 
     if [[ -f "$pdf" ]]; then
+        if kicho_known_inputs_newer_than "$pdf"; then
+            pdf_status=stale
+            newer_input="$KICHO_NEWER_INPUT"
+            printf "Warning: '%s' may be stale; '%s' is newer. Run 'kicho build' before archiving to refresh it.\n" \
+                "$pdf" "$newer_input" >&2
+        elif [[ $? == 2 || "$KICHO_DEPENDENCY_INCOMPLETE" == true ]]; then
+            pdf_status=unknown
+            printf "Warning: could not establish PDF freshness for '%s' from incomplete dependencies.\n" "$pdf" >&2
+        else
+            pdf_status=no_newer_inputs
+        fi
         cp "$pdf" "$destination/main.pdf"
     else
         printf 'Warning: %s not found.\n' "$pdf" >&2
@@ -146,7 +157,7 @@ kicho_command_archive() (
     trap 'exit 130' INT
     trap 'exit 143' TERM
     staging="$(mktemp -d 'archives/.kicho-archive.XXXXXX')" || return 1
-    local snapshot="$staging/snapshot"
+    local snapshot="$staging/snapshot" pdf_status=missing newer_input=''
     if ! kicho_archive_create_directories "$snapshot" ||
         ! kicho_archive_copy_source "$snapshot/source" ||
         ! kicho_copy_local_styles "$snapshot/source" ||
@@ -167,7 +178,8 @@ kicho_command_archive() (
         kicho_error 'could not write archive metadata; no snapshot was published.'
         return 1
     fi
-    if ! kicho_metadata_add_provenance "$snapshot/metadata/archive.json" "$snapshot"; then
+    if ! kicho_metadata_add_provenance "$snapshot/metadata/archive.json" "$snapshot" \
+        --pdf-status "$pdf_status" --newer-input="$newer_input"; then
         return 1
     fi
     if [[ -e "$archive_root" || -L "$archive_root" ]]; then

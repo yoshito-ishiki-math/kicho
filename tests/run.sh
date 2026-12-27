@@ -12,6 +12,11 @@ KICHO_ROOT="$(
 )"
 KICHO_TEST_BASH="${KICHO_TEST_BASH:-bash}"
 
+# Fake tools in the suite must not replace the user's cached versions.
+KICHO_CACHE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kicho-test-cache.XXXXXX")" || exit 1
+export KICHO_CACHE_DIR
+trap 'rm -rf "$KICHO_CACHE_DIR"' EXIT HUP INT TERM
+
 status=0
 
 if ! command -v shellcheck >/dev/null 2>&1; then
@@ -47,7 +52,8 @@ for test_file in \
     fi
 done
 
-for test_file in "$TEST_DIR/paraids_test.py" "$TEST_DIR/proofread_test.py" "$TEST_DIR/export_test.py"; do
+for test_file in "$TEST_DIR/paraids_test.py" "$TEST_DIR/proofread_test.py" \
+    "$TEST_DIR/export_test.py" "$TEST_DIR/manuscript_test.py"; do
     if ! python3 "$test_file"; then
         status=1
     fi

@@ -25,18 +25,6 @@ kicho_command_flatten_requires_project() {
     return 0
 }
 
-kicho_flatten_reference() {
-    local line="$1"
-    local pattern='^[[:space:]]*\\(input|include)\{([^{}]+)\}[[:space:]]*(%.*)?$'
-
-    if [[ "$line" =~ $pattern ]]; then
-        printf '%s\n' "${BASH_REMATCH[2]}"
-        return 0
-    fi
-
-    return 1
-}
-
 kicho_flatten_resolve_path() {
     local reference="$1"
     local project_root="$2"
@@ -105,7 +93,7 @@ kicho_flatten_file() (
     local reference
     local resolved_path
     local active_line literal_mask
-    local include_pattern='^[[:space:]]*\\include\{'
+    local kind pattern='^[[:space:]]*\\(input|include)\{([^{}]+)\}[[:space:]]*(%.*)?$'
 
     literal_mask="$(mktemp "${TMPDIR:-/tmp}/kicho-literal-mask.XXXXXX")" || return 1
     trap 'rm -f -- "$literal_mask"' EXIT
@@ -115,8 +103,10 @@ kicho_flatten_file() (
 
     while IFS= read -r line || [[ -n "$line" ]]; do
         IFS= read -r active_line <&3 || [[ -n "$active_line" ]]
-        reference=""
-        if [[ "$active_line" == "$line" ]] && reference="$(kicho_flatten_reference "$line")"; then
+        # Match in this shell. Forking once per line dominates large manuscripts.
+        if [[ "$line" == *'\in'* && "$active_line" == "$line" && "$line" =~ $pattern ]]; then
+            kind="${BASH_REMATCH[1]}"
+            reference="${BASH_REMATCH[2]}"
             if ! resolved_path="$(kicho_flatten_resolve_path "$reference" "$project_root")"; then
                 return 1
             fi
@@ -126,7 +116,7 @@ kicho_flatten_file() (
                 return 1
             fi
 
-            if [[ "$line" =~ $include_pattern ]]; then
+            if [[ "$kind" == include ]]; then
                 printf '\\clearpage\n'
             fi
             if ! kicho_flatten_file \
@@ -135,7 +125,7 @@ kicho_flatten_file() (
                 "$stack$resolved_path|"; then
                 return 1
             fi
-            if [[ "$line" =~ $include_pattern ]]; then
+            if [[ "$kind" == include ]]; then
                 printf '\\clearpage\n'
             fi
         else

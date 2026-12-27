@@ -18,7 +18,7 @@ SHORT_NUMBER = r"[0-9]{4,}"
 LEGACY_NUMBER = r"[0-9a-f]{12}"
 ID_SUFFIX = rf"(?:{SHORT_NUMBER}|-{LEGACY_NUMBER})"
 RESERVATIONS = ".kicho-review-ids"
-SKIP = {".git", "build", "dist", "output", "archives", "submission", "submissions",
+SKIP = {".git", ".kicho", "build", "dist", "output", "archives", "submission", "submissions",
         ".venv", ".uv-cache", "__pycache__"}
 STYLE_MARKER = b"% Kicho: compact review IDs"
 # Only these byte-identical earlier distributions qualify for install --upgrade.

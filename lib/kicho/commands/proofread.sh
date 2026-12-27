@@ -13,10 +13,11 @@ Usage:
     kicho proofread new --kind delete --old TEXT [--root DIRECTORY]
     kicho proofread new --kind replace --old TEXT --new TEXT [--root DIRECTORY]
     kicho proofread list [--root DIRECTORY]
-    kicho proofread show ID [--root DIRECTORY]
+    kicho proofread show ID [ID ...] [--root DIRECTORY]
+    kicho proofread propose --stdin [--dry-run] [--expect-sha256 HASH] [--json]
     kicho proofread check [--root DIRECTORY]
-    kicho proofread approve ID [ID ...] --author NAME [--root DIRECTORY]
-    kicho proofread approve --all --author NAME [--root DIRECTORY]
+    kicho proofread approve ID [ID ...] --author NAME [--root DIRECTORY] [--dry-run]
+    kicho proofread approve --all --author NAME [--root DIRECTORY] [--dry-run]
 
 Requires Python 3.9+. Add \usepackage{kichoproof} after installation.
 The default root is the enclosing manuscript. new prints a snippet with an ID
@@ -37,6 +38,7 @@ kicho_command_proofread_accepts_arguments() {
 
 kicho_command_proofread() {
     case "${1:-}" in
+        propose) shift; kicho_manuscript propose "$@" ;;
         install|new|list|show|check|approve) kicho_review_run proofread "$@" ;;
         *)
             kicho_error 'proofread requires install, new, list, show, check, or approve.'

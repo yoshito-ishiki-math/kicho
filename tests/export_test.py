@@ -50,6 +50,7 @@ printf 'PWD %s\\nINPUT main.tex\\n' "$PWD" > build/main.fls
 """ + f"exit {status}\n")
 
     def test_verify_uses_finished_zip_and_only_publishes_after_success(self):
+        self.write("main.tex", "\\includegraphics{figures/packed.txt}\n")
         self.write("private.txt", "Working directory only.\n")
         self.write("figures/packed.txt", "Included by the packager.\n")
         self.fake("zip", 'exec /usr/bin/zip "$@" -x figures/packed.txt\n')
@@ -84,6 +85,101 @@ printf 'INPUT ./main.tex\n' > main.fls
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(str(self.root / "private.txt"), result.stderr)
         self.assertFalse((self.root / "nonportable").exists())
+
+    def test_verify_distinguishes_luatexja_cache_from_working_sources(self):
+        cache = self.root / "build/texmf-var"
+        self.write("build/texmf-var/luatexja/extra_lmroman17-regular.luc", "Cached font")
+        self.write("build/texmf-var/luatexja/ltj-jisx0208.lua.gz", "Cached table")
+        self.write("build/texmf-var/luatexja/extra_unpacked.tex", "Unpackaged source")
+        env = self.fake("latexmk", r'''if [[ "$1" == -v ]]; then exit 0; fi
+printf PDF > main.pdf
+printf 'INPUT %s/luatexja/%s\n' "$TEXMFVAR" "$INPUT_NAME" > main.fls
+''')
+        env["TEXMFVAR"] = str(cache)
+        for source in ("extra_lmroman17-regular.luc", "ltj-jisx0208.lua.gz", "extra_unpacked.tex"):
+            with self.subTest(source=source):
+                env["INPUT_NAME"] = source
+                target = "packages/" + source
+                result = self.cli("submit", "--arxiv", "--verify", "--output", target, env=env)
+                if source.endswith(".tex"):
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("outside its extracted sources", result.stderr)
+                    self.assertFalse((self.root / target).exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    with zipfile.ZipFile(self.root / target / "arxiv-source.zip") as archive:
+                        self.assertEqual(archive.namelist(), ["main.tex"])
+
+    def test_arxiv_selects_dependencies_instead_of_copying_working_directories(self):
+        self.write("main.tex", "\\usepackage{used}\n\\includegraphics{figures/plot}\n")
+        included = {"main.tex", "used.sty", "figures/plot.pdf", "figures/data.csv"}
+        excluded = {"unused.sty", "old.cls", "old.bst", "figures/old.bib",
+                    "figures/sub/OLD.BIB", "figures/draft.pdf", "figures/notes.txt",
+                    "figures/result.tex.kicho-backup", "figures/.private"}
+        for name in (included - {"main.tex"}) | excluded:
+            self.write(name, "Test data.\n")
+        self.write("build/main.fls", f"PWD {self.root}\nINPUT figures/data.csv\n"
+                   "INPUT figures/old.bib\nINPUT figures/sub/OLD.BIB\n"
+                   "INPUT figures/result.tex.kicho-backup\n")
+        result = self.cli("submit", "--arxiv", "--strip-notes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.root / "submission/arxiv-source.zip") as archive:
+            self.assertEqual({p for p in archive.namelist() if not p.endswith("/")}, included)
+        manifest = json.loads((self.root / "submission/manifest.json").read_text())
+        self.assertEqual(set(manifest["source_files"]), included)
+        for name in excluded:
+            self.assertTrue((self.root / name).is_file())
+
+    def test_excluded_comment_environment_across_commands(self):
+        ignored = r"""\begin{comment}
+\title{Ignored title}
+\input{missing}
+\includegraphics{missing}
+\bibliography{missing}
+% kicho:section ignored
+\kichoadd{r0001}{Ignored change}
+\paraid{p0001}
+\paranote{1}{PRIVATE text}
+% \paranote{2}{PRIVATE text
+% on another line}
+% kicho:end
+\end{comment}"""
+        source = "\\title{Actual title}\n" + ignored + "\n% kicho:section real\nBody.\n% kicho:end\n"
+        self.write("main.tex", source)
+        for args in [("check", "--json"), ("proofread", "check"), ("paraids", "check"), ("split",)]:
+            result = self.cli(*args)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.root / "sections/ignored.tex").exists())
+        self.assertEqual(self.cli("flatten").returncode, 0)
+        self.assertIn(ignored, (self.root / "dist/main.tex").read_text())
+        result = self.cli("submit", "--arxiv", "--strip-notes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.root / "submission/arxiv-source.zip") as archive:
+            text = archive.read("main.tex").decode()
+            self.assertNotIn("PRIVATE", text)
+            self.assertNotIn("on another line", text)
+            self.assertIn(r"\input{missing}", text)
+            self.assertIn("Body.", text)
+        self.assertIn("Actual title", (self.root / "arxiv-metadata.txt").read_text())
+        self.assertIn(ignored, (self.root / "main.tex").read_text())
+        self.write("main.tex", ignored + "\n\\input{real-missing}\n")
+        data = json.loads(self.cli("check", "--json").stdout)
+        self.assertEqual(data["errors"], 1)
+        self.assertEqual(data["diagnostics"][0]["line"], len(ignored.splitlines()) + 1)
+
+    def test_large_input_keeps_multiline_locations_and_flattened_bytes(self):
+        # The old whole-file string scans exceeded the CLI timeout on this fixture.
+        block = "Let $A$ be a subset of a compact metric space $X$ and let $x$ belong to $A$.\n"
+        body = block * 3200 + "\\begin\n{comment}\n\\input{ignored}\n\\end\n{comment}\n" + block * 3200
+        self.write("main.tex", body + "\\input\n{missing}\n\\input{also-missing}\n")
+        result = self.cli("check", "--json")
+        data = json.loads(result.stdout)
+        self.assertEqual([d["line"] for d in data["diagnostics"]], [6406, 6408])
+        self.write("main.tex", body + "\\input{parts/tail}\n")
+        self.write("parts/tail.tex", "結び。\n")
+        result = self.cli("flatten")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "dist/main.tex").read_bytes(), (body + "結び。\n").encode())
 
     def test_literal_ranges_keep_adjacent_dependencies_and_source_locations(self):
         self.write('parts/before.tex', 'BEFORE\n')
@@ -279,6 +375,43 @@ exec /bin/cp "$@"
         self.assertEqual((self.root / "submission/first/plot.pdf").read_text(), "ONE")
         self.assertEqual((self.root / "submission/second/plot.pdf").read_text(), "TWO")
 
+    def test_log_reuses_source_traversal_and_merges_recorded_files_in_order(self):
+        self.write("main.tex", "\\input{parts/body}\n" * 2)
+        body = self.write("parts/body.tex", "Repeated input.\n")
+        log = self.write("build/main.log", "Fresh log.\n")
+        data = self.write("data/追加 [1].dat", "Recorded only.\n")
+        os.utime(data, ns=(log.stat().st_mtime_ns + 10**9,) * 2)
+        self.write("build/main.fls", f"PWD {self.root}\n" +
+                   ("INPUT ./data/追加 [1].dat\nINPUT parts/body.tex\n" * 20) +
+                   f"INPUT {data}\n")
+        self.fake("awk", r'''if [[ "$2" == */tex-active.awk ]]; then
+    printf '%s\n' "$3" >> "$TRACE/scans"
+fi
+exec /usr/bin/awk "$@"
+''')
+        env = self.fake("find", r'''printf '%s\n' "$@" > "$TRACE/inputs"
+exec /usr/bin/find "$@"
+''')
+        trace = Path(self.temp.name)
+        env["TRACE"] = str(trace)
+        result = self.cli("check", "--log", "--json", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["warnings"], 1)
+        self.assertIn("data/追加 [1].dat", report["diagnostics"][0]["message"])
+        self.assertEqual((trace / "scans").read_text().splitlines(),
+                         [str((self.root / "main.tex").resolve()), str(body.resolve()), str(body.resolve())])
+        inputs = (trace / "inputs").read_text().splitlines()
+        self.assertEqual(inputs[:inputs.index("-maxdepth")],
+                         ["main.tex", ".latexmkrc", str(body.resolve()), str(data.resolve())])
+
+        # A build has no preceding check and still needs its own traversal.
+        (self.root / "build/main.fls").unlink()
+        os.utime(body, ns=(data.stat().st_mtime_ns,) * 2)
+        result = self.cli("build", "--strict", env=self.fake("latexmk", "exit 0\n") | {"TRACE": str(trace)})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("parts/body.tex", result.stdout)
+
     def test_log_diagnostics_preserve_static_errors_and_locations(self):
         self.write("main.tex", "\\input{missing}\n")
         self.write("build/main.log", "LaTeX Warning: Citation `unknown' on page 1 undefined on input line 5.\n\n"
@@ -297,6 +430,24 @@ exec /bin/cp "$@"
         self.assertIn("stale", result.stdout)
         (self.root / "build/main.log").unlink()
         self.assertIn("unavailable", self.cli("check", "--log", "--json").stdout)
+
+    def test_log_hard_wrap_and_summary_without_duplicate_warnings(self):
+        log = ("LaTeX Warning: Reference `theorem:extension-of-compact-metric' on page 1 undefi\n"
+               "ned on input line 4.\n\n"
+               "LaTeX Warning: Citation `missing' on page 2 unde\nfined on input line 5.\n\n"
+               "LaTeX Warning: There were undefined references.\n")
+        self.write("build/main.log", log)
+        env = self.fake("latexmk", "exit 0\n")
+        result = self.cli("build", "--strict", env=env)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        data = json.loads(self.cli("check", "--log", "--json").stdout)
+        self.assertEqual(data["warnings"], 2)
+        self.assertEqual([d["line"] for d in data["diagnostics"]], [1, 4])
+        for diagnostic in data["diagnostics"]:
+            self.assertIn("undefined", diagnostic["message"])
+        self.write("build/main.log", "LaTeX Warning: There were undefined references.\n")
+        self.assertEqual(self.cli("build", "--strict", env=env).returncode, 1)
+        self.assertEqual(self.cli("build", env=env).returncode, 0)
 
     def test_strict_build_fails_only_for_unresolved_or_unavailable_logs(self):
         script = r'''if [[ "$1" == -v ]]; then printf 'Fake latexmk 1\n'; exit 0; fi
@@ -354,6 +505,32 @@ printf '%s\n\n' "LaTeX Warning: Citation 'missing' undefined on input line 1." >
         env = dict(os.environ, KICHO_MAIN="main.tex")
         result = self.cli("check", "--json", env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_invalid_configuration_returns_a_json_error_at_the_setting(self):
+        for text, line in (("# comment\n\nbuilddir = out\n", 3), ("bad line", 1),
+                           ("main = first.tex\nmain = second.tex\n", 2),
+                           ("build_dir = ../危険\nmain = main.tex\n", 1),
+                           ("main = wrong.pdf\nbuild_dir = output\n", 1),
+                           ("main = main.tex\nbuild_dir = archives\n", 2),
+                           ('# comment\n日本語" = value\n', 2)):
+            with self.subTest(text=text):
+                self.write("kicho.conf", text)
+                result = self.cli("check", "--log", "--json")
+                self.assertEqual(result.returncode, 1)
+                data = json.loads(result.stdout)
+                self.assertEqual((data["schema_version"], data["errors"], data["warnings"]), (1, 1, 0))
+                error, = data["diagnostics"]
+                self.assertEqual((error["severity"], error["file"], error["line"]), ("error", "kicho.conf", line))
+                self.assertTrue(error["message"])
+                self.assertEqual(result.stderr, "")
+        self.assertIn("unknown kicho.conf key", self.cli("check").stderr)
+        self.write("kicho.conf", "main = main.tex\n")
+        result = self.cli("--main", "bad.pdf", "check", "--json")
+        self.assertEqual(result.returncode, 1)
+        self.assertIsNone(json.loads(result.stdout)["diagnostics"][0]["file"])
+        result = self.cli("check", "--bad", "--json")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["errors"], 1)
 
     def test_invalid_paths_are_rejected_and_clean_preserves_authored_sources(self):
         for text in ("main = ../outside.tex\n", "build_dir = .\n", "build_dir = ././\n",
@@ -550,6 +727,69 @@ Actual abstract. % discarded note
                                 cwd=source, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def version_environment(self):
+        for tool in ("latexmk", "lualatex", "pdflatex", "xelatex", "biber"):
+            env = self.fake(tool, r'''printf '%s\n' "${0##*/}" >> "$CALLS"
+[[ "${0##*/}" != biber || -z "$FAIL_BIBER" ]] || exit 1
+echo "Version $RELEASE"
+echo isolated > probe.tmp
+''')
+        return dict(env, CALLS=str(Path(self.temp.name) / "calls"), RELEASE="1", FAIL_BIBER="",
+                    KICHO_CACHE_DIR=str(Path(self.temp.name) / "cache"), KICHO_NO_CACHE="0")
+
+    def submit_versions(self, target, env):
+        result = self.cli("submit", "--output", target, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads((self.root / target / "manifest.json").read_text())["tools"]
+
+    def test_version_cache_is_shared_and_refreshes_only_changed_tools(self):
+        env = self.version_environment()
+        calls = Path(env["CALLS"])
+        first = self.submit_versions("first", env)
+        self.assertEqual(set(first.values()), {"Version 1"})
+        self.assertCountEqual(calls.read_text().splitlines(), first.keys())
+        self.assertFalse((self.root / "probe.tmp").exists())
+        result = self.cli("archive", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = next((self.root / "archives").glob("*/metadata/archive.json"))
+        self.assertEqual(json.loads(record.read_text())["tools"], first)
+        self.assertEqual(len(calls.read_text().splitlines()), 5)
+
+        # Replacing a binary can preserve both its size and its timestamp.
+        binary = Path(self.temp.name) / "fake-bin/biber"
+        replacement = binary.with_name("replacement")
+        replacement.write_bytes(binary.read_bytes())
+        replacement.chmod(0o755)
+        os.utime(replacement, ns=(binary.stat().st_mtime_ns,) * 2)
+        replacement.replace(binary)
+        env["RELEASE"] = "2"
+        changed = self.submit_versions("changed", env)
+        self.assertEqual(changed, dict(first, biber="Version 2"))
+        self.assertEqual(calls.read_text().splitlines()[5:], ["biber"])
+        bypass = self.submit_versions("bypass", dict(env, KICHO_NO_CACHE="1"))
+        self.assertEqual(set(bypass.values()), {"Version 2"})
+        self.assertEqual(self.submit_versions("reuse", env), changed)
+        self.assertEqual(len(calls.read_text().splitlines()), 11)
+
+    def test_version_cache_retries_failures_expired_and_unusable_entries(self):
+        env = self.version_environment()
+        cache = Path(env["KICHO_CACHE_DIR"])
+        self.assertIsNone(self.submit_versions("failed", dict(env, FAIL_BIBER="1"))["biber"])
+        self.assertEqual(self.submit_versions("retry", env)["biber"], "Version 1")
+        self.assertEqual(Path(env["CALLS"]).read_text().splitlines().count("biber"), 2)
+        path = next(cache.glob("*.json"))
+        saved = json.loads(path.read_text())
+        saved["biber"]["checked"] = 0
+        path.write_text(json.dumps(saved))
+        self.assertEqual(self.submit_versions("expired", dict(env, RELEASE="2"))["biber"], "Version 2")
+        path.write_text("{broken")
+        self.assertEqual(self.submit_versions("recovered", env)["biber"], "Version 1")
+        self.assertEqual(json.loads(path.read_text())["biber"]["version"], "Version 1")
+        for target, bad in (("blocked", path), ("local", self.root / "cache")):
+            fresh = self.submit_versions(target, dict(env, RELEASE="3", KICHO_CACHE_DIR=str(bad)))
+            self.assertEqual(set(fresh.values()), {"Version 3"})
+        self.assertFalse((self.root / "cache").exists())
+
     def test_manifest_hashes_cover_final_files_and_do_not_touch_the_live_pdf(self):
         self.write("build/main.pdf", "ORIGINAL PDF")
         before = (self.root / "build/main.pdf").read_bytes()
@@ -691,13 +931,17 @@ Actual abstract. % discarded note
 
     def test_recorder_preserves_dynamic_local_inputs_and_omits_system_and_aux_files(self):
         self.write("data/recorded.dat", "RECORDED")
+        self.write("data/next.dat", "NEXT")
         self.write("build/main.aux", "AUXILIARY")
         outside = Path(self.temp.name) / "system.sty"
         outside.write_text("SYSTEM")
         self.write("build/main.fls", f"PWD {self.root}\nINPUT data/recorded.dat\n"
+                   "INPUT missing/input.dat\nINPUT data/next.dat\n"
                    f"INPUT {outside}\nINPUT build/main.aux\n")
         result = self.cli("submit")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("missing/input.dat", result.stderr)
+        self.assertEqual((self.root / "submission/data/next.dat").read_text(), "NEXT")
         self.assertEqual((self.root / "submission/data/recorded.dat").read_text(), "RECORDED")
         self.assertFalse((self.root / "submission/system.sty").exists())
         self.assertFalse((self.root / "submission/build/main.aux").exists())
@@ -721,6 +965,33 @@ Actual abstract. % discarded note
         self.assertIn("symbolic link", result.stderr)
         self.assertFalse((self.root / "submission").exists())
         self.assertEqual(source.read_text(), "LIVE SOURCE")
+
+    def test_archive_records_pdf_freshness_without_rebuilding(self):
+        self.write("kicho.conf", "main = article.tex\nbuild_dir = out\n")
+        self.write("article.tex", "\\input{sections/lemma}\n")
+        dep = self.write("sections/lemma.tex", "Updated lemma.\n")
+        pdf = self.write("out/article.pdf", "PRESERVED PDF")
+        for path, stamp in [(self.root / "article.tex", 1000), (self.root / "kicho.conf", 1000),
+                            (self.root / ".latexmkrc", 1000), (pdf, 2000.1), (dep, 2000.9)]:
+            os.utime(path, (stamp, stamp))
+        result = self.cli("archive")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("may be stale", result.stderr)
+        self.assertIn("sections/lemma.tex", result.stderr)
+        snapshot = next((self.root / "archives").glob("*/metadata/archive.json"))
+        record = json.loads(snapshot.read_text())
+        self.assertEqual((record["pdf_status"], record["newer_input"]), ("stale", "sections/lemma.tex"))
+        self.assertEqual((snapshot.parents[1] / "pdf/main.pdf").read_bytes(), pdf.read_bytes())
+
+    def test_archive_with_incomplete_inputs_cannot_establish_pdf_freshness(self):
+        self.write("main.tex", "\\input{missing}\n")
+        self.write("build/main.pdf", "Existing PDF")
+        result = self.cli("archive")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("could not establish PDF freshness", result.stderr)
+        record = json.loads(next(self.root.glob("archives/*/metadata/archive.json")).read_text())
+        self.assertEqual(record["pdf_status"], "unknown")
+        self.assertIsNone(record["newer_input"])
 
     def test_stale_pdf_and_bbl_warn_and_build_refreshes_both_modes(self):
         self.write("main.tex", "\\bibliography{bib/references}\n")

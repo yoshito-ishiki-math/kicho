@@ -35,13 +35,22 @@ def verify(archive: Path, directory: Path, engine: str) -> None:
     # the original manuscript. The recorder identifies the actual files used.
     manuscript = Path.cwd().resolve()
     cache = env.get("TEXMFVAR")
-    font_cache = (directory / cache / "luatex-cache").resolve() if cache else None
+    cache_root = (directory / cache).resolve() if cache and engine == "lualatex" else None
     recorder = directory / "main.fls"
     for line in set(recorder.read_bytes().splitlines()):
         if line.startswith(b"INPUT "):
             path = (directory / os.fsdecode(line[6:])).resolve()
-            if path.is_relative_to(directory) or (font_cache and path.is_relative_to(font_cache)):
+            if path.is_relative_to(directory):
                 continue
+            if cache_root:
+                if path.is_relative_to(cache_root / "luatex-cache"):
+                    continue
+                # LuaTeX-ja stores font metadata and character tables alongside
+                # luatex-cache. Do not exempt arbitrary files in that directory.
+                if (path.parent == cache_root / "luatexja"
+                        and path.name.startswith(("extra_", "ltj-"))
+                        and path.name.endswith((".luc", ".lua.gz"))):
+                    continue
             if path.is_relative_to(manuscript) or path.is_relative_to(directory.parent):
                 raise ValueError(f"arxiv-source.zip used a file outside its extracted sources: {path}")
     print(f"Verified arxiv-source.zip with {engine}.")

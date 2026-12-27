@@ -57,6 +57,42 @@ class SourceSmoke(unittest.TestCase):
         self.assertIsNotNone(match, result.stdout)
         return int(match[1])
 
+    def test_long_unresolved_reference_fails_strict_build(self):
+        self.write('main.tex', r'''\documentclass{article}
+\begin{document}
+See \ref{theorem:extension-of-compact-metric}.
+\end{document}
+''')
+        result = self.cli('build', '--strict')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('strict build', result.stderr)
+        report = json.loads(self.cli('check', '--log', '--json').stdout)
+        self.assertEqual(report['warnings'], 1)
+        self.assertIn('theorem:extension-of-compact-metric', report['diagnostics'][0]['message'])
+
+    def test_verified_zip_omits_spare_files_and_excluded_notes(self):
+        self.write('main.tex', r'''\documentclass{article}
+\usepackage{comment,graphicx}
+\begin{document}
+Text. \includegraphics{figures/used.png}
+\begin{comment}
+\input{discarded}
+\paranote{1}{PRIVATE}
+\end{comment}
+\end{document}
+''')
+        self.write('figures/used.png', png())
+        self.write('figures/unused.png', png())
+        self.write('figures/old.bib', 'Private bibliography.\n')
+        self.write('figures/notes.txt', 'Private notes.\n')
+        self.write('figures/result.tex.kicho-backup', 'Backup.\n')
+        result = self.cli('submit', '--arxiv', '--build', '--strip-notes', '--verify=pdflatex')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(self.root / 'submission/arxiv-source.zip') as archive:
+            self.assertEqual({n for n in archive.namelist() if not n.endswith('/')},
+                             {'main.tex', 'figures/used.png'})
+            self.assertNotIn(b'PRIVATE', archive.read('main.tex'))
+
     def test_inline_input_beside_literal_block_survives_zip_export(self):
         self.write('parts/body.tex', 'Actual body before the literal block.\n')
         self.write('main.tex', r'''\documentclass{article}

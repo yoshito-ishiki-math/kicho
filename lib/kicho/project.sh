@@ -67,81 +67,105 @@ kicho_project_normalize_path() {
     printf '%s\n' "$result"
 }
 
+# The loader supplies the origin of each effective setting. An empty origin
+# means a command-line or environment override, not a line in kicho.conf.
+# The source reporter reads these locals through Bash dynamic scoping.
+# shellcheck disable=SC2034
+kicho_project_error() {
+    if [[ "$project_json" == true ]]; then
+        local KICHO_SOURCE_FILE='' KICHO_SOURCE_LINE="${config_line:-0}"
+        if [[ -n "$config_line" ]]; then
+            KICHO_SOURCE_FILE="$KICHO_SOURCE_ROOT/kicho.conf"
+        fi
+        kicho_source_fail "$1" INVALID_CONFIG
+    else
+        kicho_error "$1"
+    fi
+}
+
 kicho_project_validate_path() {
-    local path="$1" description="$2"
+    local path="$1" description="$2" config_line="$3"
     if [[ -z "$path" || "$path" == /* || "$path" == -* || "$path" == . || "$path" == *$'\n'* || "$path" == *$'\r'* ]] ||
         kicho_path_has_parent_component "$path"; then
-        kicho_error "$description must be a nonempty project-relative path without '..': '$path'."
+        kicho_project_error "$description must be a nonempty project-relative path without '..': '$path'."
         return 1
     fi
     if [[ "$path" != "$(kicho_project_trim "$path")" ]]; then
-        kicho_error "$description must not have leading or trailing whitespace: '$path'."
+        kicho_project_error "$description must not have leading or trailing whitespace: '$path'."
         return 1
     fi
     if kicho_path_has_symlink_component "$path"; then
-        kicho_error "$description does not follow symbolic links: '$path'."
+        kicho_project_error "$description does not follow symbolic links: '$path'."
         return 1
     fi
     case "/$path/" in
-        */.git/*|*/.agents/*|*/.codex/*)
-            kicho_error "$description uses a reserved directory: '$path'."
+        */.git/*|*/.agents/*|*/.codex/*|*/.kicho/*)
+            kicho_project_error "$description uses a reserved directory: '$path'."
             return 1 ;;
     esac
 }
 
 kicho_project_load() {
-    local line key value main_seen='' build_seen=''
+    local line key value config_line=0 main_line='' build_line=''
+    local project_json="${1:-false}"
     KICHO_MAIN=main.tex
     KICHO_BUILD_DIR=build
     if [[ -L kicho.conf || ( -e kicho.conf && ! -f kicho.conf ) ]]; then
-        kicho_error 'kicho.conf must be a regular file, not a symbolic link.'
+        kicho_project_error 'kicho.conf must be a regular file, not a symbolic link.'
         return 1
     fi
     if [[ -f kicho.conf ]]; then
+        if [[ ! -r kicho.conf ]]; then
+            kicho_project_error 'could not read kicho.conf.'
+            return 1
+        fi
         while IFS= read -r line || [[ -n "$line" ]]; do
+            config_line=$((config_line + 1))
             line="$(kicho_project_trim "$line")"
             [[ -n "$line" && "$line" != \#* ]] || continue
             if [[ "$line" != *=* ]]; then
-                kicho_error "invalid kicho.conf setting: '$line'."
+                kicho_project_error "invalid kicho.conf setting: '$line'."
                 return 1
             fi
             key="$(kicho_project_trim "${line%%=*}")"
             value="$(kicho_project_trim "${line#*=}")"
             case "$key" in
                 main)
-                    [[ -z "$main_seen" ]] || { kicho_error 'duplicate main in kicho.conf.'; return 1; }
-                    main_seen=true
+                    [[ -z "$main_line" ]] || { kicho_project_error 'duplicate main in kicho.conf.'; return 1; }
+                    main_line="$config_line"
                     KICHO_MAIN="$value" ;;
                 build_dir)
-                    [[ -z "$build_seen" ]] || { kicho_error 'duplicate build_dir in kicho.conf.'; return 1; }
-                    build_seen=true
+                    [[ -z "$build_line" ]] || { kicho_project_error 'duplicate build_dir in kicho.conf.'; return 1; }
+                    build_line="$config_line"
                     KICHO_BUILD_DIR="$value" ;;
-                *) kicho_error "unknown kicho.conf key: '$key'."; return 1 ;;
+                *) kicho_project_error "unknown kicho.conf key: '$key'."; return 1 ;;
             esac
-            [[ -n "$value" ]] || { kicho_error "empty kicho.conf value for '$key'."; return 1; }
+            [[ -n "$value" ]] || { kicho_project_error "empty kicho.conf value for '$key'."; return 1; }
         done < kicho.conf
     fi
-    [[ -z "$KICHO_ENV_MAIN_SET" ]] || KICHO_MAIN="$KICHO_ENV_MAIN"
-    [[ -z "$KICHO_ENV_BUILD_SET" ]] || KICHO_BUILD_DIR="$KICHO_ENV_BUILD"
-    [[ -z "$KICHO_OPTION_MAIN_SET" ]] || KICHO_MAIN="$KICHO_OPTION_MAIN"
-    [[ -z "$KICHO_OPTION_BUILD_SET" ]] || KICHO_BUILD_DIR="$KICHO_OPTION_BUILD"
-    kicho_project_validate_path "$KICHO_MAIN" 'main file' || return 1
-    kicho_project_validate_path "$KICHO_BUILD_DIR" 'build directory' || return 1
+    [[ -z "$KICHO_ENV_MAIN_SET" ]] || { KICHO_MAIN="$KICHO_ENV_MAIN"; main_line=''; }
+    [[ -z "$KICHO_ENV_BUILD_SET" ]] || { KICHO_BUILD_DIR="$KICHO_ENV_BUILD"; build_line=''; }
+    [[ -z "$KICHO_OPTION_MAIN_SET" ]] || { KICHO_MAIN="$KICHO_OPTION_MAIN"; main_line=''; }
+    [[ -z "$KICHO_OPTION_BUILD_SET" ]] || { KICHO_BUILD_DIR="$KICHO_OPTION_BUILD"; build_line=''; }
+    kicho_project_validate_path "$KICHO_MAIN" 'main file' "$main_line" || return 1
+    kicho_project_validate_path "$KICHO_BUILD_DIR" 'build directory' "$build_line" || return 1
     KICHO_MAIN="$(kicho_project_normalize_path "$KICHO_MAIN")"
     KICHO_BUILD_DIR="$(kicho_project_normalize_path "$KICHO_BUILD_DIR")"
-    kicho_project_validate_path "$KICHO_MAIN" 'main file' || return 1
-    kicho_project_validate_path "$KICHO_BUILD_DIR" 'build directory' || return 1
-    [[ -n "$KICHO_MAIN" && -n "$KICHO_BUILD_DIR" ]] || { kicho_error 'project paths must not name the project root.'; return 1; }
+    kicho_project_validate_path "$KICHO_MAIN" 'main file' "$main_line" || return 1
+    kicho_project_validate_path "$KICHO_BUILD_DIR" 'build directory' "$build_line" || return 1
     if [[ "$KICHO_MAIN" != *.tex ]]; then
-        kicho_error 'main file must have a .tex extension.'
+        config_line="$main_line"
+        kicho_project_error 'main file must have a .tex extension.'
         return 1
     fi
     case "$KICHO_BUILD_DIR" in
         archives|archives/*|submission|submission/*|submissions|submissions/*|dist|dist/*)
-            kicho_error "build directory is reserved for exports: '$KICHO_BUILD_DIR'."; return 1 ;;
+            config_line="$build_line"
+            kicho_project_error "build directory is reserved for exports: '$KICHO_BUILD_DIR'."; return 1 ;;
     esac
     if [[ "$KICHO_MAIN" == "$KICHO_BUILD_DIR"/* ]]; then
-        kicho_error 'build directory must not contain the main source.'
+        config_line="${build_line:-$main_line}"
+        kicho_project_error 'build directory must not contain the main source.'
         return 1
     fi
     KICHO_JOBNAME="${KICHO_MAIN##*/}"

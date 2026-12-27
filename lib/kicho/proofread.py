@@ -75,10 +75,11 @@ def sources(root: Path, *, staged: bool = False, build_dir: str | None = None):
             yield path
 
 
-def scan(root: Path, *, staged: bool = False, build_dir: str | None = None):
+def scan_files(files):
+    """Validate one set of logical sources, retaining their display names."""
     result = []
     seen = {}
-    for path in sources(root, staged=staged, build_dir=build_dir):
+    for path, name in files.items():
         raw = path.read_bytes()
         # Ordinary non-UTF-8 styles without proofreading commands need no parser.
         if not any(name.encode() in raw for name in COMMANDS):
@@ -89,20 +90,33 @@ def scan(root: Path, *, staged: bool = False, build_dir: str | None = None):
             for entry in entries:
                 if entry.id in seen:
                     raise ValueError(f"duplicate proofreading ID {entry.id}; first seen in {seen[entry.id]}")
-                seen[entry.id] = path.relative_to(root)
+                seen[entry.id] = name
         except (UnicodeError, ValueError) as error:
-            raise ValueError(f"{path.relative_to(root)}: {error}") from error
+            raise ValueError(f"{name}: {error}") from error
         result.append((path, raw, text, entries))
     return result
 
 
-def ensure_approved(root: Path) -> None:
-    """Submission gate: validate the exact staged inputs before stripping styles."""
-    pending = [(path, entry) for path, _, _, entries in scan(root, staged=True) for entry in entries]
-    if pending:
-        path, entry = pending[0]
-        raise ValueError(f"pending proofreading correction {entry.id} in {path.relative_to(root)}:{entry.line}; "
-                         "record author approval with kicho proofread approve, then rebuild")
+def scan(root: Path, *, build_dir: str | None = None):
+    return scan_files({path: path.relative_to(root) for path in sources(root, build_dir=build_dir)})
+
+
+def ensure_approved(root: Path, original_main: Path | None = None) -> None:
+    """Check the original main and selected inputs, then the generated main separately."""
+    files = {path: path.relative_to(root) for path in sources(root, staged=True)}
+    groups = [files]
+    if original_main is not None:
+        # An expanded section also remains in staging for inline/dynamic inputs.
+        # Count each source once, without conflating an actual reused ID with its copy.
+        flattened = root / "main.tex"
+        groups.append({flattened: files.pop(flattened)})
+        files[original_main] = original_main
+    for group in groups:
+        for path, _, _, entries in scan_files(group):
+            if entries:
+                entry = entries[0]
+                raise ValueError(f"pending proofreading correction {entry.id} in {group[path]}:{entry.line}; "
+                                 "record author approval with kicho proofread approve, then rebuild")
 
 
 def historical_ids(root: Path):
@@ -171,19 +185,18 @@ def select_pending(root: Path, scanned, identifiers: list[str] | None) -> set[st
     return selected
 
 
-def show(root: Path, identifier: str, build_dir: str | None) -> None:
+def show(root: Path, identifiers: list[str], build_dir: str | None) -> None:
     scanned = scan(root, build_dir=build_dir)
-    selected = select_pending(root, scanned, [identifier])
-    for path, _, _, entries in scanned:
-        for entry in entries:
-            if entry.id in selected:
-                print(f"{path.relative_to(root)}:{entry.line}: {entry.id} {entry.kind} pending")
-                print(f"Old:\n{entry.old}\nNew:\n{entry.new}")
-                return
+    selected = select_pending(root, scanned, identifiers)
+    by_id = {e.id: (path, e) for path, _, _, entries in scanned for e in entries}
+    for request in identifiers:
+        path, entry = by_id[pasted_id("r", request, selected)]
+        print(f"{path.relative_to(root)}:{entry.line}: {entry.id} {entry.kind} pending")
+        print(f"Old:\n{entry.old}\nNew:\n{entry.new}")
 
 
 def approve(root: Path, identifiers: list[str], all_ids: bool, author: str,
-            build_dir: str | None = None) -> None:
+            build_dir: str | None = None, dry_run: bool = False) -> None:
     if not author.strip():
         raise ValueError("--author must be nonempty")
     if bool(identifiers) == all_ids:
@@ -207,12 +220,27 @@ def approve(root: Path, identifiers: list[str], all_ids: bool, author: str,
         for entry in approved:
             records.append({"id": entry.id, "kind": entry.kind, "path": path.relative_to(root).as_posix(),
                             "line": entry.line, "old": entry.old, "new": entry.new})
-    history = root / "archives/proofread"
+    if dry_run:
+        for record in records:
+            print(f"Would approve {record['id']} in {record['path']}:{record['line']}")
+        return
+    saved = commit_changes(root, changes, records, author)
+    print(f"Approved {len(selected)} correction(s) by {author}.")
+    print(f"History: {saved.relative_to(root)}")
+    print("Run kicho build to refresh the PDF.")
+
+
+def commit_changes(root, changes, records, author=None):
+    """Back up and replace a preflighted set. Only approve supplies an author."""
+    history = root / "archives" / ("proofread" if author is not None else "edits")
     for directory in (root / "archives", history):
         if directory.is_symlink():
             raise ValueError(f"refusing symbolic-link history: {directory}")
         directory.mkdir(exist_ok=True)
-    lock = history / ".approve-lock"
+    lock = root / "archives/proofread/.approve-lock"
+    if lock.parent.is_symlink():
+        raise ValueError("refusing symbolic-link approval history")
+    lock.parent.mkdir(exist_ok=True)
     try:
         lock.mkdir()
     except FileExistsError as error:
@@ -224,8 +252,11 @@ def approve(root: Path, identifiers: list[str], all_ids: bool, author: str,
         now = datetime.now(timezone.utc)
         saved = history / (now.strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:12])
         saved.mkdir()
-        manifest = {"schema_version": 1, "author": author, "created_at": now.isoformat(),
-                    "status": "prepared", "corrections": records, "files": []}
+        manifest = {"schema_version": 1, "created_at": now.isoformat(), "status": "prepared", "files": []}
+        if author is not None:
+            manifest.update(author=author, corrections=records)
+        else:
+            manifest.update(operations=records)
         for path, before, after, _ in changes:
             relative = path.relative_to(root)
             backup = saved / "before" / relative
@@ -238,16 +269,16 @@ def approve(root: Path, identifiers: list[str], all_ids: bool, author: str,
         atomic_write(manifest_path, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode(), 0o644)
         # All originals are preserved before changing any manuscript file.
         for path, before, after, mode in changes:
-            if path.is_symlink() or path.read_bytes() != before:
-                raise ValueError(f"source changed during approval: {path}")
-            atomic_write(path, after, mode)
+            if path.is_symlink() or path.resolve() != path or path.read_bytes() != before:
+                raise ValueError(f"source changed during approval or editing: {path}")
+            atomic_write(path, after, mode, expected=before)
             applied.append((path, before, after, mode))
-        manifest["status"] = "approved"
+        manifest["status"] = "approved" if author is not None else "applied"
         atomic_write(manifest_path, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode(), 0o644)
     except (OSError, ValueError):
         for path, before, after, mode in reversed(applied):
-            if not path.is_symlink() and path.read_bytes() == after:
-                atomic_write(path, before, mode)
+            if not path.is_symlink() and path.resolve() == path and path.read_bytes() == after:
+                atomic_write(path, before, mode, expected=after)
         if manifest is not None and saved is not None:
             manifest["status"] = "rolled-back"
             atomic_write(saved / "manifest.json",
@@ -255,9 +286,7 @@ def approve(root: Path, identifiers: list[str], all_ids: bool, author: str,
         raise
     finally:
         lock.rmdir()
-    print(f"Approved {len(selected)} correction(s) by {author}.")
-    print(f"History: {saved.relative_to(root)}")
-    print("Run kicho build to refresh the PDF.")
+    return saved
 
 
 def main(argv=None) -> int:
@@ -275,11 +304,12 @@ def main(argv=None) -> int:
             command.add_argument("--old")
             command.add_argument("--new")
         elif action == "show":
-            command.add_argument("identifier")
+            command.add_argument("identifiers", nargs="+")
         elif action == "approve":
             command.add_argument("identifiers", nargs="*")
             command.add_argument("--all", action="store_true")
             command.add_argument("--author", required=True)
+            command.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
         root = safe_root(args.root) if args.root is not None else manuscript_root(Path.cwd())
@@ -288,9 +318,9 @@ def main(argv=None) -> int:
         elif args.action == "new":
             new(root, args.kind, args.old, args.new, args.build_dir)
         elif args.action == "show":
-            show(root, args.identifier, args.build_dir)
+            show(root, args.identifiers, args.build_dir)
         elif args.action == "approve":
-            approve(root, args.identifiers, args.all, args.author, args.build_dir)
+            approve(root, args.identifiers, args.all, args.author, args.build_dir, args.dry_run)
         elif args.action == "prepare-release":
             ensure_approved(root)
         else:

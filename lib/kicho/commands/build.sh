@@ -6,7 +6,7 @@ kicho_command_build_summary() {
 }
 
 kicho_command_build_usage() {
-    printf 'Usage:\n    kicho build [--strict]\n'
+    printf 'Usage:\n    kicho build [--strict] [--json [--summary]]\n'
 }
 
 kicho_command_build_examples() {
@@ -69,6 +69,11 @@ kicho_command_build() {
         if [[ "$strict" == true ]] && ((KICHO_SOURCE_WARNINGS > 0)); then
             kicho_error 'strict build requires a fresh log without unresolved citations or references.'
             return 1
+        fi
+        if [[ -f .kicho/index.sqlite ]]; then
+            KICHO_MAIN="$KICHO_MAIN" KICHO_BUILD_DIR="$KICHO_BUILD_DIR" \
+                python3 -B "$KICHO_LIB_DIR/manuscript.py" index --last-build >/dev/null ||
+                printf 'Warning: could not update the last-build paragraph baseline.\n' >&2
         fi
         printf 'Build completed successfully.\n'
     else

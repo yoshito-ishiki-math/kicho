@@ -254,12 +254,12 @@ Text \kichoadd{r-222222222222}{A \% and {nested} text.}
         atomic_write = proofread.atomic_write
         failed = False
 
-        def fail_second_write(path, data, mode):
+        def fail_second_write(path, data, mode, **kwargs):
             nonlocal failed
             if path.resolve() == second.resolve() and not failed:
                 failed = True
                 raise OSError("simulated second-source write failure")
-            return atomic_write(path, data, mode)
+            return atomic_write(path, data, mode, **kwargs)
 
         with patch.object(proofread, "atomic_write", side_effect=fail_second_write):
             with contextlib.redirect_stderr(io.StringIO()):
@@ -340,6 +340,34 @@ ${\alpha} word$
                     self.assertNotEqual(self.cli(*args).returncode, 0)
                     self.assertFalse((self.root / args[-1]).exists())
                     self.assertEqual(before, self.snapshot())
+
+    def test_expanded_correction_is_pending_once_and_reports_original_location(self):
+        self.project()
+        self.write("kicho.conf", "main = paper.tex\n")
+        self.write("paper.tex", "\\input{parts/body}\n")
+        self.write("parts/body.tex", "Paragraph.\n\\kichoreplace{r0001}{Old}{New}\n")
+        before = self.snapshot()
+        for args in (("submit",), ("submit", "--arxiv")):
+            result = self.cli(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("pending proofreading correction r0001 in parts/body.tex:2", result.stderr)
+            self.assertNotIn("duplicate", result.stderr)
+            self.assertEqual(before, self.snapshot())
+        self.write("paper.tex", "\\kichoadd{r0001}{Repeated ID.}\n\\input{parts/body}\n")
+        for args in (("submit",), ("submit", "--arxiv")):
+            result = self.cli(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("duplicate proofreading ID r0001", result.stderr)
+            self.assertFalse((self.root / "submission").exists())
+
+    def test_submission_gate_checks_the_flattened_copy_too(self):
+        self.project()
+        self.write("main.tex", "\\input{parts/extra.inc}\n")
+        self.write("parts/extra.inc", "\\kichoadd{r0022}{Still pending.}\n")
+        result = self.cli("submit", "--arxiv")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pending proofreading correction r0022", result.stderr)
+        self.assertFalse((self.root / "submission").exists())
 
     def test_submission_gate_checks_explicit_source_dependencies_under_build(self):
         self.project()

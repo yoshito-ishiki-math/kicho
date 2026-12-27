@@ -3,31 +3,8 @@
 
 readonly KICHO_COMMAND_DIR="$KICHO_LIB_DIR/commands"
 
-kicho_command_function_name() {
-    local command="$1"
-    command="${command//-/_}"
-    printf 'kicho_command_%s\n' "$command"
-}
-
-kicho_command_metadata_function_name() {
-    local command="$1"
-    local metadata="$2"
-
-    printf '%s_%s\n' "$(kicho_command_function_name "$command")" "$metadata"
-}
-
-kicho_command_has_implementation() {
-    local command_function
-    command_function="$(kicho_command_function_name "$1")"
-
-    declare -F "$command_function" >/dev/null 2>&1
-}
-
 kicho_command_query() {
-    local command="$1"
-    local metadata="$2"
-    local metadata_function
-    metadata_function="$(kicho_command_metadata_function_name "$command" "$metadata")"
+    local metadata_function="kicho_command_${1//-/_}_$2"
 
     if ! declare -F "$metadata_function" >/dev/null 2>&1; then
         return 1
@@ -36,23 +13,11 @@ kicho_command_query() {
     "$metadata_function"
 }
 
-kicho_command_names() {
-    local command_file
-
-    shopt -s nullglob
-    for command_file in "$KICHO_COMMAND_DIR"/*.sh; do
-        basename "$command_file" .sh
-    done
-    shopt -u nullglob
-}
-
 kicho_validate_commands() {
-    local command
-    local alias
-    local aliases
+    local command alias aliases aliases_function names=()
     local registered_names=" help version "
 
-    while IFS= read -r command; do
+    for command in "${KICHO_COMMAND_NAMES[@]}"; do
         if [[ ! "$command" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
             kicho_error "invalid command filename '$command.sh'."
             exit 1
@@ -63,44 +28,52 @@ kicho_validate_commands() {
             exit 1
         fi
 
-        if ! kicho_command_has_implementation "$command"; then
+        if ! declare -F "kicho_command_${command//-/_}" >/dev/null; then
             kicho_error "command '$command' has no implementation."
             exit 1
         fi
 
         registered_names+="$command "
-    done < <(kicho_command_names)
+    done
 
-    while IFS= read -r command; do
-        aliases=""
-        if aliases="$(kicho_command_query "$command" aliases)"; then
-            for alias in $aliases; do
-                if [[ ! "$alias" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
-                    kicho_error "command '$command' has invalid alias '$alias'."
-                    exit 1
-                fi
+    # Check all canonical names before registering aliases. Most commands
+    # have no aliases, so only capture output when the function exists.
+    KICHO_COMMAND_ALIASES=()
+    for command in "${KICHO_COMMAND_NAMES[@]}"; do
+        aliases_function="kicho_command_${command//-/_}_aliases"
+        declare -F "$aliases_function" >/dev/null || continue
+        aliases="$("$aliases_function")" || continue
+        read -r -a names <<< "${aliases//$'\n'/ }"
+        for alias in "${names[@]}"; do
+            if [[ ! "$alias" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+                kicho_error "command '$command' has invalid alias '$alias'."
+                exit 1
+            fi
 
-                if [[ "$registered_names" == *" $alias "* ]]; then
-                    kicho_error "command alias '$alias' is already in use."
-                    exit 1
-                fi
+            if [[ "$registered_names" == *" $alias "* ]]; then
+                kicho_error "command alias '$alias' is already in use."
+                exit 1
+            fi
 
-                registered_names+="$alias "
-            done
-        fi
-    done < <(kicho_command_names)
+            registered_names+="$alias "
+            KICHO_COMMAND_ALIASES+=("$alias=$command")
+        done
+    done
 }
 
 kicho_load_commands() {
-    local command_file
+    local command_file filename
 
     if [[ ! -d "$KICHO_COMMAND_DIR" ]]; then
         kicho_error "command directory not found: '$KICHO_COMMAND_DIR'."
         exit 1
     fi
 
+    KICHO_COMMAND_NAMES=()
     shopt -s nullglob
     for command_file in "$KICHO_COMMAND_DIR"/*.sh; do
+        filename="${command_file##*/}"
+        KICHO_COMMAND_NAMES+=("${filename%.sh}")
         # shellcheck source=/dev/null
         source "$command_file"
     done
@@ -110,41 +83,34 @@ kicho_load_commands() {
 }
 
 kicho_list_commands() {
-    local command
-    local summary
+    local command summary_function
 
-    while IFS= read -r command; do
-        summary=""
-        if summary="$(kicho_command_query "$command" summary)"; then
-            printf '    %-16s %s\n' "$command" "$summary"
+    for command in "${KICHO_COMMAND_NAMES[@]}"; do
+        summary_function="kicho_command_${command//-/_}_summary"
+        if declare -F "$summary_function" >/dev/null; then
+            printf '    %-16s ' "$command"
+            "$summary_function"
         else
             printf '    %s\n' "$command"
         fi
-    done < <(kicho_command_names)
+    done
 }
 
 kicho_resolve_command() {
-    local requested="$1"
-    local command
-    local alias
-    local aliases
+    local requested="$1" canonical entry
 
-    if kicho_command_has_implementation "$requested"; then
-        printf '%s\n' "$requested"
-        return
-    fi
-
-    while IFS= read -r command; do
-        aliases=""
-        if aliases="$(kicho_command_query "$command" aliases)"; then
-            for alias in $aliases; do
-                if [[ "$alias" == "$requested" ]]; then
-                    printf '%s\n' "$command"
-                    return
-                fi
-            done
+    for canonical in "${KICHO_COMMAND_NAMES[@]}"; do
+        if [[ "$canonical" == "$requested" ]]; then
+            printf -v "$2" '%s' "$canonical"
+            return
         fi
-    done < <(kicho_command_names)
+    done
+    for entry in "${KICHO_COMMAND_ALIASES[@]}"; do
+        if [[ "${entry%%=*}" == "$requested" ]]; then
+            printf -v "$2" '%s' "${entry#*=}"
+            return
+        fi
+    done
 
     return 1
 }
@@ -157,7 +123,7 @@ kicho_show_command_help() {
     local summary
     local usage
 
-    if ! command="$(kicho_resolve_command "$requested")"; then
+    if ! kicho_resolve_command "$requested" command; then
         kicho_error "unknown command '$requested'."
         printf "Run 'kicho --help' for usage.\n" >&2
         exit 1
@@ -202,6 +168,16 @@ kicho_check_command_requirements() {
 kicho_dispatch() {
     local command="${1:-}"
 
+    # Native JSON commands keep their own structured results. Adapt existing
+    # human-oriented commands without changing their normal execution path.
+    if kicho_wants_json "$@"; then
+        case "$command" in
+            check|status|outline|context|batch|edit|refs|cites|macros|diff|concordance|index|log) ;;
+            proofread) if [[ "${2:-}" != propose ]]; then kicho_legacy_json "$@"; return; fi ;;
+            *) kicho_legacy_json "$@"; return ;;
+        esac
+    fi
+
     case "$command" in
         "")
             kicho_show_help
@@ -233,16 +209,6 @@ kicho_dispatch() {
             kicho_show_command_help "$1"
             return
             ;;
-
-        -v|--version|version)
-            if [[ -n "${2:-}" ]]; then
-                kicho_error "'$command' does not accept arguments."
-                printf "Run 'kicho --help' for usage.\n" >&2
-                return 1
-            fi
-            kicho_show_version
-            return
-            ;;
     esac
 
     if [[ ! "$command" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
@@ -251,14 +217,13 @@ kicho_dispatch() {
     fi
 
     local resolved_command
-    if ! resolved_command="$(kicho_resolve_command "$command")"; then
+    if ! kicho_resolve_command "$command" resolved_command; then
         kicho_error "unknown command '$command'."
         printf "Run 'kicho --help' for usage.\n" >&2
         exit 1
     fi
 
-    local command_function
-    command_function="$(kicho_command_function_name "$resolved_command")"
+    local command_function="kicho_command_${resolved_command//-/_}"
 
     shift
 
@@ -284,4 +249,23 @@ kicho_dispatch() {
 
     kicho_check_command_requirements "$resolved_command"
     "$command_function" "$@"
+}
+
+kicho_legacy_json() {
+    local options=()
+    if ! kicho_python_available; then
+        kicho_json_failure "$1" MISSING_TOOL 'Python 3.9 or later is required for this JSON command.'
+        return 1
+    fi
+    if [[ -n "$KICHO_OPTION_MAIN_SET" ]]; then
+        options+=("--main=$KICHO_OPTION_MAIN")
+    elif [[ -n "$KICHO_ENV_MAIN_SET" ]]; then
+        options+=("--main=$KICHO_ENV_MAIN")
+    fi
+    if [[ -n "$KICHO_OPTION_BUILD_SET" ]]; then
+        options+=("--build-dir=$KICHO_OPTION_BUILD")
+    elif [[ -n "$KICHO_ENV_BUILD_SET" ]]; then
+        options+=("--build-dir=$KICHO_ENV_BUILD")
+    fi
+    KICHO_SHELL="$BASH" python3 -B "$KICHO_LIB_DIR/cli_json.py" "${options[@]}" "$@"
 }

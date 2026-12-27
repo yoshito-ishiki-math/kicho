@@ -102,6 +102,11 @@ The loader queries these functions through their naming convention. This keeps
 command files independent while allowing common behavior such as help and
 precondition checks to remain in the loader.
 
+The entry point handles version requests before loading command modules. For
+all other requests the loader collects names during its single directory scan,
+validates implementations and aliases, and reuses the resulting arrays for
+dispatch, help and doctor. The registry lasts for one CLI invocation.
+
 Metadata functions are optional. Missing descriptive metadata produces either
 no output or a minimal default. Missing requirement metadata means that the
 requirement does not apply. Commands accept no arguments by default; a command
@@ -570,7 +575,10 @@ saved sources. The record attributes the explicit approval command; it does
 not authenticate an author or establish mathematical correctness.
 
 Submission staging refuses remaining corrections before disabling the unused
-package. Existing release preparation and PDF rebuilding handle approved
+package. ID uniqueness is checked on the original main and selected dependencies.
+The flattened main is checked independently so that included corrections keep
+their original locations and a generated copy cannot conceal a pending mark.
+Existing release preparation and PDF rebuilding handle approved
 sources. Ordinary build and archive paths retain pending annotations, so a
 successful build cannot silently approve a change.
 
@@ -617,6 +625,9 @@ explicit and avoids pretending to be a complete TeX parser. Paths are confined
 to the project, cycles are rejected, and output is written to `dist/main.tex`
 without changing source files. Known verbatim/listing environments are tracked
 by the shared `tex-active.awk` filter, preserving source offsets and line counts.
+It streams lines, reading ahead only for a split delimiter. The excluded
+`comment` environment is inactive in both the AWK and Python readers. The
+release note scrubber can still remove notes inside that environment.
 The filter masks only literal ranges, so surrounding active text remains
 visible; its comment-preserving mode also serves `split` and `flatten`. Strict
 transformation scans reject unclosed literal blocks. Expanded `\include`
@@ -960,7 +971,10 @@ using compiler output rather than expanding arbitrary TeX macros. Only
 project-local, regular source dependencies are copied with their relative
 paths. Generated auxiliaries and files outside the root are omitted.
 Submission --build explicitly refreshes compiler output before collection;
-ordinary PDF/BBL copies warn when known inputs are newer.
+ordinary PDF/BBL copies warn when known inputs are newer. Exports reuse the
+collected paths for timestamp checks. Archives record the comparison alongside
+their hashes. arXiv exports omit bulk copies of figure directories and local
+styles so the dependency list determines which project assets are public.
 
 Archive publication uses a unique staging directory and timestamp lock under
 archives/. A subshell owns cleanup traps for success, failure, and signals;
@@ -982,6 +996,9 @@ preserves UTF-8 path bytes. A graphics-state stack follows explicit groups and
 literal environments across recursive inputs; unsupported macros remain warnings.
 `dependencies.sh` combines those literal inputs with compiler recorder inputs,
 keeps the original relative paths, and owns safe copying into export trees.
+For `check --log` the freshness check consumes the completed source traversal.
+Build diagnostics still collect their own inputs. Deduplicate file lists in
+first-seen order after traversal, since repeated TeX inputs can change state.
 Command modules only parse command-specific options and orchestrate these
 helpers. Preserve Bash 3.2 and the current command metadata protocol.
 
@@ -989,10 +1006,35 @@ helpers. Preserve Bash 3.2 and the current command metadata protocol.
 `diagnostics.sh` reads warnings produced by existing TeX tools; it never
 reimplements citation or label resolution. `provenance.py` uses Python's
 standard library for deterministic streaming file hashes and JSON metadata
-augmentation. Shared copy/staging helpers remain small functions, without a
+augmentation. Only successful tool version queries are cached across exports.
+Recheck executable identity on each use and replace the cache atomically.
+Shared copy/staging helpers remain small functions, without a
 plugin framework or generic transaction system.
 
 The active-source filter also feeds metadata extraction. Path-component link
 checks are shared by project settings, source/recorder lookup, and flattening.
 Project-path validation runs before and after normalization so an export config
 can be read back without silently changing the selected path.
+
+## Manuscript inspection and editing
+
+The shell remains the entry point and owns project path precedence. Each
+command module supplies a summary, help and dispatch function. Summaries
+print one newline-terminated line so the loader can invoke them directly.
+`cli_json.py` adapts existing text commands. `check` emits JSON directly in
+Bash, including diagnostics for invalid configuration.
+
+`document.py` builds a literal inventory with the review helpers' masking and
+balanced group parser. Source offsets stay local to each file. The inventory
+visits literal inputs in manuscript order and includes other working sources
+once. `manuscript.py` serves the read commands and paragraph comparisons.
+`editing.py` plans changes at original offsets, validates the whole batch,
+then issues IDs through `review_ids.py`. Edits and approvals share the checked
+backup and replacement path but keep separate histories.
+
+`indexing.py` stores optional per-file lexical events and source inventories
+in SQLite. Keys cover file bytes and parser sources. `check --changed` replays
+events through the same shell traversal as a full check, including repeated
+inputs under different graphics paths. Export checks never use cached events.
+Edits read the original files afresh. Refreshing the lexical cache does not
+advance the explicit index, build or translation baselines.

@@ -42,7 +42,7 @@ kicho proofread new --kind add --new 'New text' [--root DIRECTORY]
 kicho proofread new --kind delete --old 'Old text' [--root DIRECTORY]
 kicho proofread new --kind replace --old 'Old text' --new 'New text' [--root DIRECTORY]
 kicho proofread list [--root DIRECTORY]
-kicho proofread show ID [--root DIRECTORY]
+kicho proofread show ID [ID ...] [--root DIRECTORY]
 kicho proofread check [--root DIRECTORY]
 kicho proofread approve ID [ID ...] --author NAME [--root DIRECTORY]
 kicho proofread approve --all --author NAME [--root DIRECTORY]
@@ -89,7 +89,10 @@ with `kicho build` to refresh the PDF after approval.
 
 Ordinary builds and archives retain pending corrections. Both submission modes
 refuse pending or malformed corrections in staged sources; they never approve
-them automatically. After approval, submission preparation removes the unused
+them automatically. A correction copied into the flattened main document
+from an included file is one pending correction. Diagnostics identify its
+original file and line. Reusing an ID in the actual sources is still an error.
+After approval, submission preparation removes the unused
 proofreading package in the release copy and rebuilds standard PDFs when review
 material was present, preventing a stale red PDF from being copied.
 
@@ -411,6 +414,7 @@ current project.
 ```bash
 kicho check
 kicho check --json
+kicho check --changed [--log] [--json]
 ```
 
 The static checker validates:
@@ -443,6 +447,8 @@ reference path component are rejected.
 `errors` and `warnings`, and a `diagnostics` array. Each diagnostic has `severity`
 (`error` or `warning`), `message`, `file`, and `line`; project-wide diagnostics
 have null file/line. It retains the usual exit status and requires no extra tool.
+Project configuration failures also return this object with exit status 1.
+Diagnostics identify `kicho.conf` and the offending line when available.
 
 Missing optional conventional directories produce warnings. Missing required
 project files or referenced files produce errors.
@@ -486,7 +492,7 @@ tools do not satisfy the command's runtime requirements.
 
 ### Version
 
-Display Kicho's version.
+Display Kicho's version without loading the command modules.
 
 ```bash
 kicho --version
@@ -502,7 +508,7 @@ kicho VERSION
 Example:
 
 ```text
-kicho 0.3.0
+kicho 0.4.0-alpha.1
 ```
 
 ---
@@ -693,6 +699,11 @@ require review.
 If the selected PDF (default `build/main.pdf`) exists, it is copied to
 `pdf/main.pdf`. A missing PDF
 produces a warning and leaves the `pdf/` directory empty.
+When a known input is newer than the PDF, the snapshot keeps the PDF and
+warns about the newer input. The archive manifest records `pdf_status` as
+`stale`, `no_newer_inputs`, `missing` or `unknown` (incomplete dependency
+information), with `newer_input` set to the first newer path or null. This is
+a timestamp comparison. It cannot guarantee that a PDF matches the source.
 
 `archive.json` records the Kicho version, creation time, and project directory
 name. When the project is inside a Git work tree with a valid `HEAD`, it also
@@ -767,6 +778,12 @@ active text before an opening delimiter and after a closing delimiter on the
 same line, and supports delimiters whose command and argument span lines.
 Dependency checking and cleaning use that same mask.
 
+The standard excluded `comment` environment is inactive for checking,
+dependency discovery, splitting, flattening, metadata extraction and review.
+Its contents are preserved during ordinary transformations. As with literal
+blocks, an unclosed environment stops source transformations. Custom definitions
+that make the environment active are outside this literal syntax.
+
 ---
 
 ## `submit` Command
@@ -822,7 +839,8 @@ submission/
 ```
 
 `--strip-notes` removes literal `\paranote` commands and their contents from
-the packaged TeX sources, including already-commented and multiline notes.
+the packaged TeX sources, including already-commented and multiline notes
+and notes inside excluded `comment` environments.
 Ordinary comments, literal examples and working files are preserved. The
 default export continues to comment out active notes.
 
@@ -831,13 +849,19 @@ latexmk there with the packaged bibliography and no project startup file.
 The default engine is LuaLaTeX, matching the templates. `--verify=pdflatex`
 and `--verify=xelatex` select other engines. Compilation errors, missing
 PDF output or unresolved references/citations stop the export before a
-destination or new metadata draft is published. This is a local TeX check.
+destination or new metadata draft is published. Verification rejects reads
+from the working manuscript, while allowing LuaTeX and LuaTeX-ja font caches
+under the configured `TEXMFVAR`. This is a local TeX check.
 
-The ZIP contains flattened `main.tex`, the selected compiled `.bbl` renamed to `main.bbl`,
-the `figures/` directory, and project-local style/class dependencies, including
-those in subdirectories. It does not contain `.bib` files, the built PDF, `.latexmkrc`, the manifest, the
-metadata worksheet, or unreferenced hidden files from conventional figure copies.
-Explicitly referenced hidden dependencies are retained. If the document uses a bibliography and
+The ZIP contains flattened `main.tex`, the selected compiled `.bbl` renamed to `main.bbl`
+when available, and project-local inputs, figures and styles selected by
+literal references or the project's compiler recorder. Files are never selected
+solely by being in `figures/` or being a local style. Explicitly referenced hidden
+dependencies are retained. Use `--build` to refresh the recorder for macro-generated
+filenames and `--verify` to test the resulting ZIP. Bibliography databases
+(`.bib`) and Kicho backups (`.kicho-backup`) are excluded even in subdirectories.
+The ZIP excludes the built PDF, `.latexmkrc`, the manifest and the metadata
+worksheet. If the document uses a bibliography and
 the selected compiled `.bbl` file is missing, the command fails and asks the user to build first.
 
 When a project-root `arxiv-metadata.txt` exists, it is the user-maintained
@@ -931,11 +955,12 @@ selected TeX log after a successful latexmk run. `--strict` returns failure when
 those warnings remain. `check --log [--json]` combines static diagnostics with
 warnings from that log without compiling. Missing logs and logs older than
 known inputs are warnings; strict builds fail if a fresh log is unavailable.
+Detection handles TeX line breaks inside warning words. An unresolved-reference
+or citation summary is reported when no matching individual warning was found.
 This diagnostic summary never verifies mathematical correctness.
 
-arXiv ZIPs include explicitly referenced hidden project files. Unreferenced
-hidden files from bulk figure copies are excluded before dependencies are
-copied; needed files are never silently removed by ZIP patterns. Fast tests
+arXiv ZIPs include explicitly referenced hidden project files. Dependency
+selection precedes packaging and uses no broad ZIP exclusion patterns. Fast tests
 inspect archive contents, while real-template smoke tests extract arXiv ZIPs
 and compile only their exported sources, including compiled bibliographies.
 
@@ -946,3 +971,90 @@ for missing or unavailable version probes. Versions describe the tools available
 at export time, not necessarily those that produced a previously copied PDF. Metadata itself is excluded from the digest map. These are
 artifact provenance records, not proof-validation records. arXiv manifests
 also contain a `source_files` digest map for the uncompressed ZIP entries.
+
+`archive` and `submit` share successful version probes for up to 24 hours.
+Each probe is keyed by tool, option, executable path, resolved target and file
+attributes (device, inode, size, modification and status change times). A
+missing tool or a failed probe produces null and is checked again next time.
+File hashes, source files and build results are never cached.
+
+The version cache lives under `$XDG_CACHE_HOME/kicho` if the base is absolute,
+otherwise `~/Library/Caches/kicho` on macOS or `~/.cache/kicho` elsewhere.
+`KICHO_CACHE_DIR` selects an absolute cache directory outside the project.
+Invalid directories and unreadable or corrupt entries fall back to probing.
+Cache write failures do not block exports. Set `KICHO_NO_CACHE=1` to skip both
+reading and writing the cache, for example when changing a wrapper's underlying
+tools without changing the wrapper file.
+
+## Manuscript tools in 0.4.0-alpha.1
+
+Run these commands at the project root with Python 3.9 or later. They use the
+standard library. Existing shell checks still work without Python. Each
+operation accepts `--json`. The version 1 response has `command`, `success`,
+numeric `errors` and `warnings` and a `diagnostics` array with stable `code`,
+`severity`, `message`, `file` and `line`. Additional fields depend on the
+command. Existing commands include their text in `output` when appropriate.
+`build --strict --json --summary` suppresses the full transcript and reports
+the log path, PDF presence, unresolved references, citations and overfull boxes.
+`log [--errors] [--overfull] [--context N]` reads the log without compiling.
+`paraids find` and `proofread show` take multiple IDs in request order.
+
+### Read a manuscript
+
+* `status` reports project checks, review counts, PDF freshness and submission
+  blockers separately. A successful inspection does not certify a submission.
+* `outline [--theorems] [--definitions] [--questions] [--proofs] [--labels]`
+  shows literal sections and environments in input order. A number is taken
+  from a matching literal `\newlabel` in the auxiliary output when available.
+* `context ID [ID ...] [--before N] [--after N] [--definitions] [--references]
+  [--max-bytes N]` returns paragraph text, its UTF-8 SHA-256, location, scope
+  and related marks. The byte limit applies to the encoded response. A
+  truncated response is identified explicitly.
+* `refs [KEY ...]`, `cites [KEY ...]` and `macros [NAME ...]` locate literal
+  definitions and uses, with paragraph IDs where known. No TeX is evaluated.
+
+Searches skip comments, literal examples, generated trees, symlinks and Kicho
+exports. Paragraph text follows its literal `\paraid` through the next blank
+line, marker, structural boundary or end of file, excluding surrounding space.
+Use one marker per paragraph. Computed inputs, custom TeX syntax and generated
+numbers can be incomplete. Editing rejects ambiguous targets.
+
+### Preview and apply
+
+`proofread propose --stdin` accepts a JSON object with `paragraph`, `kind`
+(`replace`, `delete` or `add`), applicable `old` and `new` strings and optional
+`reason`. It inserts a pending review mark. Install and load `kichoproof`
+before typesetting. Approval remains a separate explicit author action.
+`edit replace ID --stdin` reads the new body. `insert-before` and `insert-after`
+insert a marked paragraph. `split ID --at N` splits before character N
+(zero based) and `move ID --after ID` moves a complete marked paragraph.
+Use `--expect-sha256 HASH` with the body hash from `context` to reject stale
+requests. `--dry-run` previews changes without assigning permanent IDs, writing
+backups or modifying files.
+
+`batch --input FILE (--dry-run | --apply)` reads JSON Lines (use `-` for stdin).
+Each entry has an `action` of `proofread` (proposal fields), `note` (`paragraph`
+and `text`) or `replace` (`paragraph` and `new`). Each may include
+`expect_sha256`. Requests refer to the same original snapshot. Ambiguous or
+overlapping edits, invalid source and unsupported operations abort preflight.
+Kicho backs up every affected file under `archives/edits`, checks originals
+again before replacement and attempts rollback on failure. Issued IDs remain
+reserved. No batch operation runs arbitrary commands or grants approval.
+
+### Index and compare
+
+* `index` builds the optional, regenerable `.kicho/index.sqlite` and sets the
+  paragraph baseline for `diff --paragraphs [--since index]`. Once enabled,
+  successful builds record a separate `--since last-build` baseline.
+* `check --changed` reuses lexical events for unchanged file contents.
+  Input order, scoped graphics paths, file existence, link checks, recorder
+  inputs and log freshness are evaluated anew. The ordinary check and export
+  paths always perform their own complete traversal.
+* `diff --paragraphs OTHER` compares with a second source directory as the old
+  version. `concordance OTHER` compares IDs between two languages and reports
+  changes since `concordance OTHER --record`. Recording stores only a baseline
+  in the current project. It never edits either translation.
+
+The private index can contain source material. Keep it out of version control
+and exports. Removing it discards recorded baselines. No index is necessary for
+basic manuscript searches, and edits always verify current source bytes.

@@ -25,3 +25,4 @@ build/
 !templates/*/build/.gitkeep
 
 TestPaper/
+.kicho/

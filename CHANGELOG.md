@@ -4,6 +4,34 @@ All notable user-visible changes to Kicho are documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0-alpha.1] - 2026-12-27
+
+This prerelease adds manuscript inspection and editing tools for local automation.
+Use a working copy and preview edits with `--dry-run`. The optional SQLite index
+can contain manuscript text. Keep `.kicho/` private.
+
+- Add JSON responses with diagnostic codes, a build summary and filtered log output.
+- Inspect project status, outlines, paragraph context, labels, citations and macros.
+- Look up multiple paragraph or correction IDs in a single command.
+- Preview and apply paragraph edits and JSON Lines batches with hash checks and backups.
+- Insert pending corrections with `proofread propose`. Author approval stays separate.
+- Compare paragraph revisions and track ID correspondence between translations.
+- Add `index` and `check --changed` to reuse unchanged lexical scans.
+- Speed up startup and handle version requests before command discovery.
+- Reuse the source scan in `check --log` and deduplicate dependencies in
+  first-seen order without pairwise comparisons.
+- Reuse successful TeX tool version probes across archives and submissions.
+  Use `KICHO_NO_CACHE=1` to force fresh probes.
+- Select arXiv figures and styles from source references and compiler records.
+  For dynamically named files, refresh those records with `--build`.
+- Detect unresolved references and citations across wrapped TeX log lines.
+- Honor excluded `comment` blocks in source commands and scrub their
+  `\paranote` text when `--strip-notes` is selected.
+- Stream TeX scans and avoid starting a subshell per line in split and flatten.
+- Report an expanded pending correction at its original location.
+- Warn on stale archived PDFs and record freshness in `metadata/archive.json`.
+- Return structured diagnostics for invalid configuration in `check --json`.
+
 ## [0.3.0] - 2026-11-30
 
 - Issue paragraph and correction IDs from one manuscript ledger, including

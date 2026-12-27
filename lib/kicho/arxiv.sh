@@ -201,25 +201,14 @@ kicho_submit_arxiv() (
 
     local source_directory="$temporary_directory/source"
     local package_directory="$temporary_directory/package"
-    if ! kicho_submit_warn_stale_output "$bbl"; then
-        return 1
-    fi
     mkdir -p "$source_directory" "$package_directory" || return 1
 
     if ! kicho_flatten_write "$source_directory/main.tex"; then
         return 1
     fi
 
-    if ! kicho_copy_visible_figures "$source_directory"; then
-        kicho_error "could not copy arXiv figure files."
-        return 1
-    fi
-
-    if ! kicho_copy_local_styles "$source_directory"; then
-        kicho_error "could not copy arXiv style files."
-        return 1
-    fi
-
+    # Only dependencies selected below belong in the public source tree.
+    # Never copy whole working directories or unreferenced local styles.
     if kicho_submit_tex_uses_bibliography "$source_directory/main.tex"; then
         if [[ ! -f "$bbl" ]]; then
             kicho_error "$bbl was not found for a document that uses a bibliography."
@@ -240,8 +229,9 @@ kicho_submit_arxiv() (
     if ! kicho_copy_source_dependencies "$source_directory" arxiv; then
         return 1
     fi
+    kicho_submit_warn_stale_output "$bbl" || return 1
 
-    set -- prepare-release --root "$source_directory"
+    set -- prepare-release --root "$source_directory" --original-main "$KICHO_MAIN"
     [[ "$strip_notes" != true ]] || set -- "$@" --strip-notes
     if ! kicho_review_run paraids "$@" >/dev/null; then
         return 1

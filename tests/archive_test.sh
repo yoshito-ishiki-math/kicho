@@ -99,7 +99,9 @@ if [[ -f "$archive_root/pdf/main.pdf" ]] &&
 fi
 
 metadata="$archive_root/metadata/archive.json"
-assert_contains '"kicho_version": "0.3.0"' "$metadata"
+assert_contains '"kicho_version": "0.4.0-alpha.1"' "$metadata"
+assert_contains '"pdf_status": "no_newer_inputs"' "$metadata"
+assert_contains '"newer_input": null' "$metadata"
 assert_contains '"project": "Paper \"Notes\"\\Draft"' "$metadata"
 
 if ! grep -E '"created_at": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2}"' "$metadata" >/dev/null 2>&1; then
@@ -164,6 +166,7 @@ missing_pdf_archive="$(archive_directory "$missing_pdf_project")" || {
 assert_directory "$missing_pdf_archive/pdf"
 assert_contains 'Warning: build/main.pdf not found.' "$test_root/missing-pdf.stderr"
 assert_file "$missing_pdf_archive/metadata/archive.json"
+assert_contains '"pdf_status": "missing"' "$missing_pdf_archive/metadata/archive.json"
 assert_not_contains '"git": {' "$missing_pdf_archive/metadata/archive.json"
 
 # shellcheck source=/dev/null

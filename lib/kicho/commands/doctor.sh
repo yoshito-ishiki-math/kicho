@@ -90,7 +90,6 @@ kicho_doctor_directory_is_writable() {
 kicho_command_doctor() {
     local failures=0
     local warnings=0
-    local command_count=0
 
     case "${1:-}" in
         "")
@@ -130,11 +129,7 @@ kicho_command_doctor() {
     if [[ -n "${KICHO_COMMAND_DIR:-}" && -d "$KICHO_COMMAND_DIR" ]]; then
         kicho_doctor_ok "Command directory: $KICHO_COMMAND_DIR"
 
-        while IFS= read -r _command; do
-            ((command_count += 1))
-        done < <(kicho_command_names)
-
-        kicho_doctor_ok "Loaded commands: $command_count"
+        kicho_doctor_ok "Loaded commands: ${#KICHO_COMMAND_NAMES[@]}"
     else
         kicho_doctor_fail 'Kicho command directory was not found.'
         ((failures += 1))

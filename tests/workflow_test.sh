@@ -344,6 +344,7 @@ mkdir -p "$arxiv_project/parts" "$arxiv_project/bib" \
     printf 'A submission abstract.\n'
     printf '\\end{abstract}\n'
     printf '\\input{parts/body}\n'
+    printf '\\includegraphics{figures/figure.txt}\n'
     printf '\\printbibliography\n'
     printf '\\end{document}\n'
 } > "$arxiv_project/main.tex"

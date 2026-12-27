@@ -14,7 +14,7 @@ trap 'rm -rf "$test_root"' EXIT HUP INT TERM
 
 run_in "$test_root" "$KICHO" --version
 assert_status 0 '--version'
-[[ "$(<"$command_stdout")" == 'kicho 0.3.0' ]] || fail 'unexpected --version output'
+[[ "$(<"$command_stdout")" == 'kicho 0.4.0-alpha.1' ]] || fail 'unexpected --version output'
 
 run_in "$test_root" "$KICHO"
 assert_status 0 'empty command'
@@ -57,6 +57,36 @@ assert_contains "invalid command name 'Invalid!'" "$command_stderr" 'invalid com
 run_in "$test_root" "$KICHO" help missing
 assert_status 1 'unknown help command'
 assert_contains "unknown command 'missing'" "$command_stderr" 'unknown help command error'
+
+# Exercise discovery with a private installation, including names with dashes.
+fixture="$test_root/Test Installation"
+mkdir "$fixture" && cp -R "$KICHO_ROOT/bin" "$KICHO_ROOT/lib" "$fixture" || exit 1
+commands="$fixture/lib/kicho/commands"
+cat > "$commands/extra-cmd.sh" <<'EOF'
+kicho_command_extra_cmd() { printf 'extra command\n'; }
+kicho_command_extra_cmd_aliases() { printf 'first\nsecond-name\n'; }
+EOF
+run_in "$fixture" bin/kicho second-name
+assert_status 0 'dispatch alias'
+assert_contains 'extra command' "$command_stdout"
+run_in "$fixture" bin/kicho help first
+assert_status 0 'help for alias'
+assert_contains 'kicho extra-cmd' "$command_stdout"
+run_in "$fixture" bin/kicho check-summary
+assert_status 1 'metadata functions are not commands'
+printf 'kicho_command_extra_cmd_aliases() { echo submit; }\n' >> "$commands/extra-cmd.sh"
+run_in "$fixture" bin/kicho --help
+assert_status 1 'reject alias shadowing a command'
+assert_contains "command alias 'submit' is already in use" "$command_stderr"
+: > "$commands/extra-cmd.sh"
+run_in "$fixture" bin/kicho --help
+assert_status 1 'missing implementation'
+assert_contains "command 'extra-cmd' has no implementation" "$command_stderr"
+for option in --version -v version; do
+    run_in "$fixture" bin/kicho --main paper.tex "$option"
+    assert_status 0 "$option bypasses command loading"
+    [[ "$(<"$command_stdout")" == 'kicho 0.4.0-alpha.1' ]] || fail "unexpected $option output"
+done
 
 run_in "$test_root" "$KICHO" init
 assert_status 1 'init without project'

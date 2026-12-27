@@ -35,7 +35,7 @@ kicho_split_section_name() {
     local line="$1"
 
     if [[ "$line" =~ ^[[:space:]]*%[[:space:]]*kicho:section[[:space:]]+([a-z0-9][a-z0-9-]*)[[:space:]]*$ ]]; then
-        printf '%s\n' "${BASH_REMATCH[1]}"
+        section_name="${BASH_REMATCH[1]}"
         return 0
     fi
 
@@ -136,7 +136,7 @@ kicho_split_validate() {
 
     while IFS= read -r line || [[ -n "$line" ]]; do
         section_name=""
-        if section_name="$(kicho_split_section_name "$line")"; then
+        if kicho_split_section_name "$line"; then
             if [[ -n "$current_section" ]]; then
                 kicho_error "nested split marker found inside '$current_section'."
                 return 1
@@ -193,7 +193,7 @@ kicho_split_render() {
     while IFS= read -r line || [[ -n "$line" ]]; do
         IFS= read -r active_line <&3 || [[ -n "$active_line" ]]
         section_name=""
-        if section_name="$(kicho_split_section_name "$active_line")"; then
+        if kicho_split_section_name "$active_line"; then
             current_section="$section_name"
             : > "$destination/sections/$section_name.tex"
             printf '\\input{sections/%s}\n' "$section_name" >> "$destination/source.tex"

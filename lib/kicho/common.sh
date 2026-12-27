@@ -1,7 +1,23 @@
 # shellcheck shell=bash
 # Common constants and functions for Kicho.
 
-readonly KICHO_VERSION="0.3.0"
+readonly KICHO_VERSION="0.4.0-alpha.1"
+
+kicho_wants_json() {
+    local argument
+    for argument in "$@"; do
+        [[ "$argument" != --json ]] || return 0
+    done
+    return 1
+}
+
+kicho_json_failure() {
+    # Keep early option and dependency failures readable even without Python.
+    # shellcheck source=/dev/null
+    declare -F kicho_json_escape >/dev/null || source "$KICHO_LIB_DIR/metadata.sh"
+    printf '{"schema_version":1,"command":"%s","success":false,"errors":1,"warnings":0,"diagnostics":[{"severity":"error","code":"%s","message":"%s","file":null,"line":null}]}\n' \
+        "$(kicho_json_escape "$1")" "$2" "$(kicho_json_escape "$3")"
+}
 
 kicho_review_run() {
     local command="$1"
@@ -16,7 +32,35 @@ kicho_review_run() {
 }
 
 kicho_error() {
+    if [[ "${KICHO_OPTION_JSON:-false}" == true ]]; then
+        kicho_json_failure kicho INVALID_ARGUMENT "$1"
+        return
+    fi
     printf 'Error: %s\n' "$1" >&2
+}
+
+# Use the same validated settings for the shell and the manuscript helpers.
+kicho_manuscript() {
+    local operation="$1" KICHO_SOURCE_JSON=false
+    shift
+    if kicho_wants_json "$@"; then
+        KICHO_SOURCE_JSON=true
+        kicho_source_init
+    fi
+    if ! kicho_project_load "$KICHO_SOURCE_JSON"; then
+        [[ "$KICHO_SOURCE_JSON" != true ]] || kicho_source_write_json "$operation"
+        return 1
+    fi
+    if ! kicho_python_available; then
+        if [[ "$KICHO_SOURCE_JSON" == true ]]; then
+            kicho_json_failure "$operation" MISSING_TOOL 'Python 3.9 or later is required.'
+        else
+            kicho_error 'Python 3.9 or later is required.'
+        fi
+        return 1
+    fi
+    KICHO_MAIN="$KICHO_MAIN" KICHO_BUILD_DIR="$KICHO_BUILD_DIR" KICHO_SHELL="$BASH" \
+        python3 -B "$KICHO_LIB_DIR/manuscript.py" "$operation" "$@"
 }
 
 # Produce only active text for static consumers, retaining one line per source line.

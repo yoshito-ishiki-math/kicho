@@ -14,12 +14,16 @@ from review_ids import (ID_SUFFIX, RESERVATIONS, install_style, issue_ids, manus
 ID = re.compile("p" + ID_SUFFIX)
 LITERAL = {"verbatim", "verbatim*", "Verbatim", "Verbatim*", "BVerbatim", "LVerbatim", "lstlisting", "minted", "comment"}
 TOKEN = re.compile(r"\\([A-Za-z@]+|.)", re.S)
+BEGIN = re.compile(r"\\begin(?:\s|%[^\n]*\n)*\{([^}]+)\}")
+END = {env: re.compile(r"\\end(?:\s|%[^\n]*\n)*\{" + re.escape(env) + r"\}") for env in LITERAL}
+VERB = re.compile(r"\\verb\*?(?![A-Za-z])")
+MARKER_ARGUMENT = re.compile(r"\s*\{([^{}]*)\}")
 SETTINGS = {"paragraphidfont", "paragraphidwidth", "paragraphnotefont", "paragraphnotewidth"}
 MARKS = {"paraid", "paranote", "ParagraphIDsOn", "ParagraphIDsOff"}
 PACKAGES = {"paragraphids", "showkeys", "kichoproof"}
 
 
-def inactive_spans(text: str):
+def inactive_spans(text: str, *, note_bodies: bool = False):
     """Yield the offsets of real comments and literal examples."""
     i = 0
     while i < len(text):
@@ -29,19 +33,25 @@ def inactive_spans(text: str):
             if end < 0:
                 end = len(text)
         elif text[i] == "\\":
-            env = re.match(r"\\begin(?:\s|%[^\n]*\n)*\{([^}]+)\}", text[i:])
-            verb = re.match(r"\\verb\*?(?![A-Za-z])", text[i:])
+            env = BEGIN.match(text, i)
+            verb = VERB.match(text, i)
             if env and env[1] in LITERAL:
-                close = re.search(r"\\end(?:\s|%[^\n]*\n)*\{" + re.escape(env[1]) + r"\}", text[i + env.end():])
-                end = len(text) if close is None else i + env.end() + close.end()
-            elif verb and i + verb.end() < len(text):
-                start = i + verb.end()
+                close = END[env[1]].search(text, env.end())
+                end = len(text) if close is None else close.end()
+                if note_bodies and env[1] == "comment":
+                    # Only the note scrubber looks inside excluded text. Keep
+                    # the delimiters and preserve ordinary verbatim examples.
+                    yield env.end(), close.start() if close else end, True
+                    i = end
+                    continue
+            elif verb and verb.end() < len(text):
+                start = verb.end()
                 close = text.find(text[start], start + 1)
                 end = len(text) if close < 0 else close + 1
             else:
                 # Consume escaped % and other control symbols as a unit.
-                token = re.match(r"\\(?:[A-Za-z@]+|.)", text[i:])
-                i += token.end() if token else 1
+                token = TOKEN.match(text, i)
+                i = token.end() if token else i + 1
                 continue
         if end > i:
             yield i, end, text[i] == "%"
@@ -70,12 +80,15 @@ def occurrences(root: Path, include_comments: bool = False, build_dir: str | Non
             continue
         text = path.read_text(encoding="utf-8")
         clean = visible_source(text, include_comments)
+        previous, line = 0, 1
         for token in TOKEN.finditer(clean):
             if token[1] != "paraid":
                 continue
-            match = re.match(r"\s*\{([^{}]*)\}", clean[token.end():])
+            match = MARKER_ARGUMENT.match(clean, token.end())
             if match:
-                yield match[1], path, text.count("\n", 0, token.start()) + 1
+                line += text.count("\n", previous, token.start())
+                previous = token.start()
+                yield match[1], path, line
 
 
 def skip_space(text: str, position: int) -> int:
@@ -193,43 +206,38 @@ def editorial_spans(text: str, strip_notes: bool = False):
         else:
             continue
         start = token.start()
-        prefix = re.search(r"(?:\\(?:global|long|protected|outer)\s*)+$", clean[:start])
+        prefix = re.search(r"(?:\\(?:global|long|protected|outer)\s*)+$", clean[covered:start])
         if prefix:
-            start = prefix.start()
+            start = covered + prefix.start()
         covered = end
         yield start, end, replacement
 
 
 def comment_blocks(text: str):
     """Group adjacent TeX comments so a commented note can span several lines."""
-    block = []
-    for start, end, comment in inactive_spans(text):
+    first = last = None
+    for start, end, comment in inactive_spans(text, note_bodies=True):
         if not comment:
             continue
-        if block and text[block[-1][1]:start].strip():
-            yield block
-            block = []
-        block.append((start, end))
-    if block:
-        yield block
+        if first is not None and text[last:start].strip():
+            yield first, last
+            first = None
+        if first is None:
+            first = start
+        last = end
+    if first is not None:
+        yield first, last
 
 
 def strip_commented_notes(text: str) -> str:
     output = []
     cursor = 0
-    for block in comment_blocks(text):
-        first = block[0][0]
-        raw = text[first:block[-1][1]]
+    for first, last in comment_blocks(text):
+        raw = text[first:last]
         if r"\paranote" not in raw:
             continue
         # Unwrap the comment layer for parsing only. Source offsets stay intact.
-        mask = list(raw)
-        for start, _ in block:
-            index = start - first
-            while index < len(mask) and mask[index] == "%":
-                mask[index] = " "
-                index += 1
-        unwrapped = "".join(mask)
+        unwrapped = re.sub(r"(?m)^[ \t]*%+", lambda m: " " * len(m[0]), raw)
         clean = visible_source(unwrapped)
         for token in TOKEN.finditer(visible_source(unwrapped, include_comments=True)):
             if token[1] != "paranote" or first + token.start() < cursor:
@@ -296,13 +304,13 @@ def has_review_material(text: str) -> bool:
             or bool(re.search(r"\b(?:paragraphids|showkeys|kichoproof)\b", clean)))
 
 
-def prepare_release(root: Path, strip_notes: bool = False) -> bool:
+def prepare_release(root: Path, strip_notes: bool = False, original_main: Path | None = None) -> bool:
     """Internal submit operation, applied only to an already-created staging copy."""
     if not root.is_dir() or not (root / "main.tex").is_file():
         raise ValueError("release preparation requires a staging directory with main.tex")
     # Never turn proposed author corrections into accepted text during export.
     from proofread import ensure_approved
-    ensure_approved(root)
+    ensure_approved(root, original_main)
     changes = []
     remove = []
     review = False
@@ -341,8 +349,9 @@ def prepare_release(root: Path, strip_notes: bool = False) -> bool:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["install", "new", "check", "find", "prepare-release"])
-    parser.add_argument("identifier", nargs="?")
+    parser.add_argument("identifiers", nargs="*")
     parser.add_argument("--root", type=Path)
+    parser.add_argument("--original-main", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--build-dir", help=argparse.SUPPRESS)
     parser.add_argument("--strip-notes", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--upgrade", action="store_true",
@@ -351,7 +360,7 @@ def main(argv=None):
     parser.add_argument("--include-comments", action="store_true",
                         help="include commented tags in find/check; new always reserves them")
     args = parser.parse_args(argv)
-    if args.action != "find" and args.identifier:
+    if args.action != "find" and args.identifiers:
         parser.error("only find accepts a positional ID; use --root for the manuscript path")
     if args.upgrade and args.action != "install":
         parser.error("--upgrade applies only to install")
@@ -367,9 +376,9 @@ def main(argv=None):
         install_style(args.root, "p", args.upgrade)
         return 0
     if args.action == "prepare-release":
-        print("review" if prepare_release(args.root, args.strip_notes) else "plain")
+        print("review" if prepare_release(args.root, args.strip_notes, args.original_main) else "plain")
         return 0
-    if args.action == "find" and not args.identifier:
+    if args.action == "find" and not args.identifiers:
         parser.error("find requires an ID")
     if args.count < 1:
         parser.error("--count must be positive")
@@ -381,11 +390,18 @@ def main(argv=None):
         return 0
     rows = list(occurrences(args.root, args.include_comments, args.build_dir))
     if args.action == "find":
-        identifier = pasted_id("p", args.identifier, {row[0] for row in rows})
-        found = [row for row in rows if row[0] == identifier]
-        for value, path, line in found:
-            print(f"{path}:{line}: {value}")
-        return 0 if found else 1
+        locations = {}
+        for value, path, line in rows:
+            locations.setdefault(value, []).append((path, line))
+        known = set(locations)
+        missing = False
+        for request in args.identifiers:
+            identifier = pasted_id("p", request, known)
+            if identifier not in known:
+                missing = True
+            for path, line in locations.get(identifier, []):
+                print(f"{path}:{line}: {identifier}")
+        return int(missing)
     seen = {}
     errors = 0
     for value, path, line in rows:

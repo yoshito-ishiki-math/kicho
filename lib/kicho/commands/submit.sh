@@ -239,7 +239,8 @@ kicho_submit_standard() (
     fi
 
     local editorial_state
-    if ! editorial_state="$(kicho_review_run paraids prepare-release --root "$temporary_directory")"; then
+    if ! editorial_state="$(kicho_review_run paraids prepare-release --root "$temporary_directory" \
+        --original-main "$KICHO_MAIN")"; then
         return 1
     fi
 

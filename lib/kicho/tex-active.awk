@@ -10,8 +10,14 @@ function copied(count) {
     output = output substr(text, position, count)
     position += count
 }
-function argument_position(start,    ch, newline) {
-    while (start <= length(text)) {
+# Only a delimiter split before its argument needs lookahead. Retain the
+# intervening newlines so the mask still has one line per original line.
+function argument_position(start,    ch, newline, continuation) {
+    while (1) {
+        if (start > length(text)) {
+            if ((getline continuation) <= 0) break
+            text = text continuation "\n"
+        }
         ch = substr(text, start, 1)
         if (ch ~ /[[:space:]]/) start++
         else if (ch == "%") {
@@ -29,19 +35,24 @@ function character(value,    first, count) {
     else if (first ~ /[\360-\367]/) count = 4
     return substr(value, 1, count)
 }
-{ text = text $0 "\n" }
-END {
+{
+    text = $0 "\n"
+    output = ""
     position = 1
     while (position <= length(text)) {
         rest = substr(text, position)
         if (environment != "") {
-            escaped = environment
-            if (substr(escaped, length(escaped), 1) == "*")
-                escaped = substr(escaped, 1, length(escaped) - 1) "\\*"
-            if (match(rest, "\\\\end[[:space:]]*\\{" escaped "\\}")) {
-                masked(position + RSTART + RLENGTH - 2)
+            if (!match(rest, /\\end([^A-Za-z@]|$)/)) {
+                masked(length(text))
+                continue
+            }
+            if (RSTART > 1) masked(position + RSTART - 2)
+            start = argument_position(position + 4)
+            delimiter = "{" environment "}"
+            if (substr(text, start, length(delimiter)) == delimiter) {
+                masked(start + length(delimiter) - 1)
                 environment = ""
-            } else masked(length(text))
+            } else masked(position + 3)
             continue
         }
         ch = substr(rest, 1, 1)
@@ -51,7 +62,11 @@ END {
             else masked(position + count - 1)
             continue
         }
-        if (ch != "\\") { copied(1); continue }
+        if (ch != "\\") {
+            match(rest, /^[^\\%]+/)
+            copied(RLENGTH)
+            continue
+        }
         if (!match(rest, /^\\[A-Za-z@]+/)) { copied(2); continue }
         count = RLENGTH
         command = substr(rest, 2, count - 1)
@@ -59,7 +74,7 @@ END {
             start = argument_position(position + count)
             if (match(substr(text, start), /^\{[^{}]+\}/)) {
                 name = substr(text, start + 1, RLENGTH - 2)
-                if (name ~ /^(verbatim\*?|Verbatim\*?|BVerbatim|LVerbatim|lstlisting|minted)$/) {
+                if (name ~ /^(verbatim\*?|Verbatim\*?|BVerbatim|LVerbatim|lstlisting|minted|comment)$/) {
                     environment = name
                     masked(start + RLENGTH - 1)
                     continue
@@ -80,6 +95,8 @@ END {
         copied(count)
     }
     printf "%s", output
+}
+END {
     if (require_closed && environment != "") {
         printf "Error: unclosed literal environment '%s' in '%s'.\n", environment, FILENAME > "/dev/stderr"
         exit 1

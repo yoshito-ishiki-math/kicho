@@ -10,7 +10,7 @@ kicho_command_paraids_usage() {
 Usage:
     kicho paraids install [--upgrade] [--root DIRECTORY]
     kicho paraids new [--root PATH] [--count N]
-    kicho paraids find ID [--root PATH] [--include-comments]
+    kicho paraids find ID [ID ...] [--root PATH] [--include-comments]
     kicho paraids check [--root PATH] [--include-comments]
 
 From a section directory, these commands use the enclosing manuscript.
